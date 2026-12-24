@@ -5,7 +5,7 @@ Small portable C utilities, with isolated, reproducible synthetic tests. Early e
 | Utility | Purpose | Boundary |
 |---|---|---|
 | `github-branch` | GET a public GitHub branch via libcurl | Read-only; no token, private-repo access or publisher |
-| `heartbeat-check` | Find gaps in descending UTC epoch timestamps | Caller supplies timestamps; no scheduler or database |
+| `heartbeat-check` | Find gaps in descending UTC epoch timestamps | Caller supplies timestamps; validates all ≤4096 rows; no scheduler or database |
 | `heartbeat-summary` | Count words/characters and bound normalized ASCII output | Input **must already be sanitized and allowlisted**; not a redactor |
 | `mock-mail` | Loopback-only TLS IMAP read-only EXAMINE and SMTP transport probe | Only mock addresses and fake credentials; no real mailbox or recipient |
 | `mail-filter` | Candidate classification of normalized carrier messages | FedEx, UPS, USPS, Amazon. Not an authentication or general MIME/HTML parser |
@@ -57,6 +57,7 @@ For resource investigation run `wsp pi-audit`: read-only memory, load, disk, pro
 `wsp mail-send --send FROM ONE_RECIPIENT SUBJECT JOB_HEX_ID TEXTFILE [HTMLFILE|-] [VERIFIED_JPEG] < CREDENTIAL_FILE` explicitly submits a single-recipient bounded UTF-8 text body (64 KiB), optional trusted generated HTML alternative (64 KiB), and optional caller-verified JPEG (1 MiB) through libcurl MIME with TLS. No raw arbitrary headers, no shell interpolation, no FIFO/symlink file inputs; no automatic sends. SMTP 250 indicates server acceptance only, not recipient delivery. Stable caller job Message-ID supports reconciliation, not exactly-once SMTP. Exit 5 is accepted but receipt output failed; exit 4 means acceptance not confirmed. Do not blindly retry either. Sender/recipient/subject are local process arguments; keep them out of tool audit logs. Source-specific authenticity, address ownership, per-job idempotency/receipt reconciliation and live Gmail credential checks are separate qualification gates. Test mode only targets a synthetic loopback TLS endpoint.
 
 Heartbeat publication is separate: [heartbeat/README.md](heartbeat/README.md). It refuses public repositories and uses bounded counters only, never mail or raw logs.
+Read-only independent snapshot monitor: `wsp heartbeat-monitor` (5/10-minute slots, separate read-only token, bounded GitHub history, no live activation). See heartbeat/README.md.
 
 ### Optional bounded PDF preview
 
