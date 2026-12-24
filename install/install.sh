@@ -44,12 +44,14 @@ if [ -e "$prefix/bin/wsp" ] || [ -L "$prefix/bin/wsp" ]; then
 fi
 stage=$(mktemp -d "$root/releases/release.XXXXXX")
 chmod 755 "$stage"
-install -d -m 755 "$stage/weather" "$stage/deliveries" "$stage/briefing"
-for f in github-branch heartbeat-check heartbeat-summary mail-filter; do install -m 755 "$f" "$stage/$f"; done
+install -d -m 755 "$stage/weather" "$stage/deliveries" "$stage/briefing" "$stage/heartbeat" "$stage/pdf"
+for f in github-branch heartbeat-check heartbeat-summary mail-filter mail-fetch mail-send; do install -m 755 "$f" "$stage/$f"; done
 for f in airnow-select airnow-site weather.sh forecast-brief.sh; do install -m 755 "weather/$f" "$stage/weather/$f"; done
 for f in weather-format.jq model-format.jq forecast-brief.jq; do install -m 644 "weather/$f" "$stage/weather/$f"; done
 for f in normalize-mail.py fedex-candidate.jq; do install -m 644 "deliveries/$f" "$stage/deliveries/$f"; done
 for f in digest-rank.jq digest-config.jq digest-lib.jq compose.jq; do install -m 644 "briefing/$f" "$stage/briefing/$f"; done
+install -m 755 pdf/preview.sh "$stage/pdf/preview.sh"
+install -m 755 heartbeat/publish.sh "$stage/heartbeat/publish.sh"
 install -m 755 install/pi-audit.sh "$stage/pi-audit.sh"
 install -m 755 install/dispatch "$stage/dispatch"
 install -m 755 install/wsp "$stage/launcher"

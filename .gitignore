@@ -8,3 +8,13 @@
 *.pem
 *.key
 .env
+/mail-fetch
+/mail-send
+__pycache__/
+*.eml
+*.ics
+*.jpg
+*.jpeg
+*.token
+rules.json
+.env.*
