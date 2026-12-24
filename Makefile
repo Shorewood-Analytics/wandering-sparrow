@@ -14,6 +14,7 @@ all: $(PROGRAMS)
 	@if [ -f weather/Makefile ]; then $(MAKE) -C weather all; fi
 	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries all; fi
 	@if [ -f briefing/Makefile ]; then $(MAKE) -C briefing all; fi
+	$(MAKE) -C vision all
 github-branch: github-branch.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(CURL_CFLAGS) $< $(LDFLAGS) $(CURL_LIBS) -o $@
 mail-send: mail-send.c
@@ -38,6 +39,7 @@ test: all
 	@if [ -f weather/Makefile ]; then $(MAKE) -C weather test; fi
 	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries test; fi
 	@if [ -f briefing/Makefile ]; then $(MAKE) -C briefing test; fi
+	$(MAKE) -C vision test
 	@if [ -f heartbeat/test-publish.py ]; then python3 heartbeat/test-publish.py; fi
 	python3 pdf/test-preview.py
 	sh install/test-install.sh
@@ -57,3 +59,4 @@ clean:
 	@if [ -f weather/Makefile ]; then $(MAKE) -C weather clean; fi
 	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries clean; fi
 	@if [ -f briefing/Makefile ]; then $(MAKE) -C briefing clean; fi
+	$(MAKE) -C vision clean
