@@ -3,7 +3,7 @@ set -eu
 dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 base="$dir"
 case "${1:-}" in
-  github-branch|heartbeat-check|heartbeat-summary|mail-filter)
+  github-branch|heartbeat-check|heartbeat-summary|mail-filter|mail-fetch|mail-send)
     cmd=$1; shift; exec "$base/$cmd" "$@";;
   weather) shift; exec sh "$base/weather/weather.sh" "$@";;
   forecast) shift; exec sh "$base/weather/forecast-brief.sh" "$@";;
@@ -11,6 +11,7 @@ case "${1:-}" in
   fedex) shift; [ "$#" -eq 1 ] || exit 2; exec jq -ce --arg message_local_date "$1" -f "$base/deliveries/fedex-candidate.jq";;
   digest) shift; [ "$#" -eq 0 ] || exit 2; exec jq -sce --slurpfile cfg "${XDG_CONFIG_HOME:-$HOME/.config}/wandering-sparrow/rules.json" -L "$base/briefing" -f "$base/briefing/digest-config.jq";;
   brief) shift; [ "$#" -eq 0 ] || exit 2; exec jq -sce -f "$base/briefing/compose.jq";;
+  heartbeat-publish) shift; exec sh "$base/heartbeat/publish.sh" "$@";;
   pi-audit) shift; exec sh "$base/pi-audit.sh" "$@";;
-  *) echo "usage: wsp {github-branch|heartbeat-check|heartbeat-summary|mail-filter|weather|forecast|normalize-mail|fedex|digest|brief|pi-audit}" >&2; exit 2;;
+  *) echo "usage: wsp {github-branch|heartbeat-check|heartbeat-summary|mail-filter|mail-fetch|mail-send|weather|forecast|normalize-mail|fedex|digest|brief|heartbeat-publish|pi-audit}" >&2; exit 2;;
 esac

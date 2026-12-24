@@ -20,6 +20,12 @@ class TLSFixture(socketserver.TCPServer):
         self.imap_payload=MAIL
         self.seen=False
         self.examine_ok=True
+        self.uidvalidity=1
+        self.search_response=b"* SEARCH 1 2 3\r\n"
+        self.false_readonly=False
+        self.returned_uid="1"
+        self.omit_uid=False
+        self.change_epoch=False
         self.disconnect_after_examine=False
         super().__init__(('127.0.0.1', 0), handler)
     def get_request(self):
@@ -63,12 +69,23 @@ class IMAP(Fixture):
             elif action in (b'SELECT', b'EXAMINE') and authorized:
                 read_only=action==b'EXAMINE' and self.server.examine_ok
                 mode=b'READ-ONLY' if read_only else b'READ-WRITE'
-                self.send(b'* 1 EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY 1] stable\r\n* OK [UIDNEXT 2] next\r\n'+tag+b' OK ['+mode+b'] selected\r\n')
+                if action==b'EXAMINE' and self.server.false_readonly:
+                    read_only=False
+                    self.send(b'* OK [UIDVALIDITY 1] status mentions [READ-ONLY]\r\n')
+                    mode=b'READ-WRITE'
+                self.send(b'* 1 EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY '+str(self.server.uidvalidity).encode()+b'] stable\r\n* OK [UIDNEXT 2] next\r\n'+tag+b' OK ['+mode+b'] selected\r\n')
                 if action==b'EXAMINE' and self.server.disconnect_after_examine:return
+            elif action == b'UID' and args.upper().startswith(b'SEARCH SINCE ') and authorized:
+                if not read_only:
+                    self.send(tag+b' NO readonly required\r\n')
+                else:self.send(self.server.search_response+tag+b' OK SEARCH completed\r\n')
             elif action == b'UID' and args.upper().startswith(b'FETCH 1') and authorized:
                 if not read_only and b'BODY.PEEK' not in args.upper(): self.server.seen=True
                 payload=self.server.imap_payload
-                try:self.send(b'* 1 FETCH (UID 1 BODY[] {'+str(len(payload)).encode()+b'}\r\n'+payload+b')\r\n'+tag+b' OK FETCH complete\r\n')
+                try:
+                    uid=b'' if self.server.omit_uid else b'UID '+self.server.returned_uid.encode()+b' '
+                    changed=b'* OK [UIDVALIDITY 2] reset\r\n' if self.server.change_epoch else b''
+                    self.send(b'* 1 FETCH ('+uid+b'BODY[] {'+str(len(payload)).encode()+b'}\r\n'+payload+b')\r\n'+changed+tag+b' OK FETCH complete\r\n')
                 except (BrokenPipeError, ConnectionResetError, ssl.SSLError):return
             elif action == b'LOGOUT':
                 self.send(b'* BYE\r\n'+tag+b' OK LOGOUT\r\n'); return
@@ -142,12 +159,92 @@ def main():
                         p=subprocess.run(['./mock-mail','imap',str(imap.server_address[1]),str(cert)],input=PASSWORD+b'\n',stdout=full,stderr=subprocess.PIPE,timeout=12)
                     assert p.returncode!=0 and b'passed' not in p.stderr
                     print('PASS output flush failure propagated')
+                # Production client is still exercised only against this synthetic TLS server.
+                def run_fetch(op,arg,credential=PASSWORD,epoch='1'):
+                    params=['./mail-fetch','--fixture',str(imap.server_address[1]),str(cert),op]+([epoch] if op=='fetch' else [])+[arg]
+                    return subprocess.run(params,input=credential+b'\n',capture_output=True,timeout=25)
+                p=run_fetch('search','24-Dec-2026');assert p.returncode==0 and p.stdout==b'UIDVALIDITY 1\n1\n2\n3\n',(p.returncode,p.stdout,p.stderr)
+                print('PASS native IMAP UID SEARCH on read-only TLS connection')
+                imap.search_response=b'* SEARCH 1 1\r\n'
+                p=run_fetch('search','24-Dec-2026');assert p.returncode!=0 and not p.stdout
+                print('PASS native search duplicate UID fails closed')
+                imap.search_response=b'* SEARCH\r\n'
+                p=run_fetch('search','24-Dec-2026');assert p.returncode==0 and p.stdout==b'UIDVALIDITY 1\n'
+                print('PASS native empty search explicitly valid')
+                imap.search_response=b'* SEARCH 1 2 3\r\n'
+                imap.uidvalidity=2
+                p=run_fetch('fetch','1');assert p.returncode!=0 and not p.stdout
+                print('PASS changed UIDVALIDITY blocks stale UID fetch')
+                imap.uidvalidity=1
+                imap.imap_payload=b'Z'*215000
+                p=run_fetch('fetch','1');assert p.returncode==0 and p.stdout==imap.imap_payload and not imap.seen,(p.returncode,len(p.stdout),p.stderr)
+                print('PASS native IMAP large actual-shape fixture')
+                imap.imap_payload=MAIL
+                imap.returned_uid="2"
+                p=run_fetch('fetch','1');assert p.returncode!=0 and not p.stdout
+                print('PASS wrong returned UID rejected')
+                imap.returned_uid="1";imap.omit_uid=True
+                p=run_fetch('fetch','1');assert p.returncode!=0 and not p.stdout
+                print('PASS absent returned UID rejected')
+                imap.omit_uid=False;imap.change_epoch=True
+                p=run_fetch('fetch','1');assert p.returncode!=0 and not p.stdout
+                print('PASS UIDVALIDITY change during fetch rejected')
+                imap.change_epoch=False;imap.false_readonly=True
+                p=run_fetch('fetch','1');assert p.returncode!=0 and not p.stdout and not imap.seen
+                print('PASS false READ-ONLY marker rejected')
+                imap.false_readonly=False
+                imap.imap_payload=b'Z'*(2*1024*1024+1)
+                p=run_fetch('fetch','1');assert p.returncode!=0 and not p.stdout and not imap.seen
+                print('PASS native fetch cap no partial output')
+                imap.imap_payload=MAIL
+                p=run_fetch('search','30-Feb-2026');assert p.returncode!=0 and not p.stdout
+                print('PASS malformed native search date rejected')
                 imap.examine_ok=False
                 p=run('imap',imap);assert p.returncode!=0 and not p.stdout and not imap.seen
                 print('PASS failure to establish read-only mailbox blocks fetch')
+                p=run_fetch('fetch','1');assert p.returncode!=0 and not p.stdout and not imap.seen
+                print('PASS native read-only access failure blocks fetch')
                 imap.examine_ok=True;imap.disconnect_after_examine=True
                 p=run('imap',imap);assert p.returncode!=0 and not p.stdout and not imap.seen
                 print('PASS connection loss cannot silently reopen mailbox read-write')
+                p=run_fetch('fetch','1');assert p.returncode!=0 and not p.stdout and not imap.seen
+                print('PASS native connection loss cannot reopen read-write')
+                from email.parser import BytesParser
+                from email.policy import default
+                body=pathlib.Path(tmp)/'body.txt';body.write_text("Synthetic mail body ☀️")
+                html=pathlib.Path(tmp)/'body.html';html.write_text('<a href="https://example.invalid">Example</a>')
+                photo=pathlib.Path(tmp)/'photo.jpg';photo.write_bytes(b'\xff\xd8fixture\xff\xd9')
+                def send_native(subject,paths,cred=PASSWORD):
+                    return subprocess.run(['./mail-send','--fixture',str(smtp.server_address[1]),str(cert),subject,'a'*32,*map(str,paths)],input=cred+b'\n',capture_output=True,timeout=25)
+                p=send_native('Synthetic delivery',[body,html,photo]);assert p.returncode==0,(p.returncode,p.stdout,p.stderr)
+                msg=BytesParser(policy=default).parsebytes(smtp.messages[-1])
+                assert str(msg['To'])=='receiver@example.invalid' and str(msg['Message-ID'])=='<'+('a'*32)+'@wandering-sparrow.invalid>',msg
+                leaves=[x for x in msg.walk() if not x.is_multipart()]
+                assert any(x.get_content_type()=='text/plain' and 'Synthetic mail body' in x.get_content() for x in leaves)
+                assert any(x.get_content_type()=='text/html' and 'https://example.invalid' in x.get_content() for x in leaves)
+                assert any(x.get_content_type()=='image/jpeg' and x.get_payload(decode=True)==photo.read_bytes() for x in leaves)
+                print('PASS native SMTPS MIME text and separate synthetic JPEG')
+                before=len(smtp.messages)
+                p=send_native('header\r\nBcc: attacker@example.invalid',[body]);assert p.returncode!=0 and len(smtp.messages)==before
+                print('PASS native SMTP header injection rejected')
+                photo.write_bytes(b'not JPEG')
+                p=send_native('Synthetic delivery',[body,html,photo]);assert p.returncode!=0 and len(smtp.messages)==before
+                print('PASS native SMTP invalid attachment rejected')
+                p=send_native('Synthetic delivery',[body],b'wrongmockpass123');assert p.returncode!=0 and len(smtp.messages)==before
+                print('PASS native SMTP bad credential rejected')
+                body.write_bytes(b'invalid utf8 \xff')
+                p=send_native('Synthetic delivery',[body]);assert p.returncode!=0 and len(smtp.messages)==before
+                print('PASS native SMTP malformed UTF-8 rejected')
+                body.write_text("Synthetic mail body")
+                import os
+                pipe=pathlib.Path(tmp)/"fifo";os.mkfifo(pipe)
+                p=send_native('Synthetic delivery',[pipe]);assert p.returncode!=0 and len(smtp.messages)==before
+                print('PASS native SMTP FIFO path rejected without blocking')
+                if pathlib.Path('/dev/full').exists():
+                    with open('/dev/full','wb') as sink:
+                        p=subprocess.run(['./mail-send','--fixture',str(smtp.server_address[1]),str(cert),'Synthetic delivery','b'*32,str(body)],input=PASSWORD+b'\n',stdout=sink,stderr=subprocess.PIPE,timeout=25)
+                    assert p.returncode==5 and len(smtp.messages)==before+1 and b'accepted' in p.stderr
+                    print('PASS accepted SMTP receipt failure remains distinct')
             finally:
                 imap.shutdown(); smtp.shutdown()
 if __name__=='__main__': main()

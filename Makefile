@@ -3,7 +3,7 @@ CFLAGS ?= -O2
 WARN = -std=c17 -Wall -Wextra -Wpedantic -Werror
 CURL_CFLAGS = $(shell pkg-config --cflags libcurl)
 CURL_LIBS = $(shell pkg-config --libs libcurl)
-PROGRAMS = github-branch heartbeat-check heartbeat-summary mock-mail mail-filter
+PROGRAMS = github-branch heartbeat-check heartbeat-summary mock-mail mail-filter mail-fetch mail-send
 
 .PHONY: all test sanitize clean install
 PREFIX ?= $(HOME)/.local
@@ -13,6 +13,10 @@ all: $(PROGRAMS)
 	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries all; fi
 	@if [ -f briefing/Makefile ]; then $(MAKE) -C briefing all; fi
 github-branch: github-branch.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(CURL_CFLAGS) $< $(LDFLAGS) $(CURL_LIBS) -o $@
+mail-send: mail-send.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(CURL_CFLAGS) $< $(LDFLAGS) $(CURL_LIBS) -o $@
+mail-fetch: mail-fetch.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(CURL_CFLAGS) $< $(LDFLAGS) $(CURL_LIBS) -o $@
 mock-mail: mock-mail.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(CURL_CFLAGS) $< $(LDFLAGS) $(CURL_LIBS) -o $@
@@ -31,6 +35,7 @@ test: all
 	@if [ -f weather/Makefile ]; then $(MAKE) -C weather test; fi
 	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries test; fi
 	@if [ -f briefing/Makefile ]; then $(MAKE) -C briefing test; fi
+	@if [ -f heartbeat/test-publish.py ]; then python3 heartbeat/test-publish.py; fi
 	sh install/test-install.sh
 install: test
 	sh install/install.sh "$(PREFIX)" "$(CONFIG_HOME)"
