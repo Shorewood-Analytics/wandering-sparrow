@@ -23,11 +23,18 @@ class HTMLText(HTMLParser):
         if self.length > MAX_TEXT: raise ValueError("text too large")
         self.out.append(s)
     def handle_starttag(self, tag, attrs):
-        if tag in self.hidden: self.skip.append(tag)
-        elif tag in self.block and not self.skip: self.append("\n")
+        attributes=dict(attrs)
+        style=(attributes.get("style") or "").lower().replace(" ","").replace("\t","").replace("\n","")
+        hidden=(tag in self.hidden or "hidden" in attributes or
+                "display:none" in style or "visibility:hidden" in style)
+        void=tag in ("area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr")
+        if hidden or self.skip:
+            if not void: self.skip.append(tag)
+        elif tag in self.block: self.append("\n")
     def handle_endtag(self, tag):
         if self.skip:
             if tag==self.skip[-1]: self.skip.pop()
+            elif tag in self.skip: raise ValueError("malformed hidden subtree")
         elif tag in self.block: self.append("\n")
     def handle_data(self, data):
         if not self.skip: self.append(data)
@@ -42,9 +49,11 @@ def normalize(data):
         if i>=MAX_PARTS or part.defects: raise ValueError("malformed/oversize MIME")
         typ=part.get_content_type()
         if typ=="message/rfc822": raise ValueError("embedded message not supported")
-        if part.is_multipart(): continue
         disposition=part.get_content_disposition()
         filename=part.get_filename()
+        if part.is_multipart():
+            if filename or disposition=="attachment": raise ValueError("attached multipart container")
+            continue
         payload=part.get_payload(decode=True)
         if payload is None: raise ValueError("bad MIME body")
         if part.defects: raise ValueError("malformed transfer encoding")
@@ -62,6 +71,11 @@ def normalize(data):
         texts[typ].append("\n".join(x for x in lines if x))
     # Never pick a preferred body from multiple independent alternatives silently.
     if any(len(v)>1 for v in texts.values()): raise ValueError("ambiguous body")
+    if texts["text/plain"] and texts["text/html"]:
+        # Narrow adapter: fail closed on unequal normalized alternatives rather than
+        # silently trusting one. Real alternative reconciliation remains separate.
+        if " ".join(texts["text/plain"][0].split()) != " ".join(texts["text/html"][0].split()):
+            raise ValueError("conflicting MIME alternatives")
     body=(texts["text/plain"] or texts["text/html"])
     if not body: raise ValueError("missing text")
     if sum(map(len,body))>MAX_TEXT: raise ValueError("text size")

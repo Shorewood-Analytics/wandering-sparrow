@@ -27,3 +27,8 @@ q=subprocess.run(["jq","-ce","--arg","message_local_date","2026-12-24","-f","fed
 assert q.returncode==0,q.stderr
 j=json.loads(q.stdout);assert j["delivered_local"]=="2026-12-24T14:20:00" and j["photo_candidates"]==[{"type":"image/jpeg","size":8,"proof_verified":False}]
 print("PASS large MIME delivery timestamp and separate photo candidate")
+
+run("Your shipment is out for delivery today","Estimated between 10:13am and 2:13pm Tracking ID: 999999999999",False);print("PASS colon tracking conflict rejected")
+run("Your shipment is out for delivery today","Estimated delivery date Tue 12/29/2026 Estimated between 10:13am and 2:13pm",False);print("PASS contradictory today date rejected")
+run("Your shipment is scheduled for delivery tomorrow","Estimated delivery date Tue 12/29/2026 Estimated between 10:13am and 2:13pm",False);print("PASS contradictory tomorrow rejected")
+run("Your shipment is out for delivery today","Estimated between 10:13am and 2:13pm Tracking ID: bad",False);print("PASS malformed labeled tracking rejected")

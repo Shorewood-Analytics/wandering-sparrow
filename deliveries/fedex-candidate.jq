@@ -10,14 +10,18 @@ if (.from|test("^(FedEx Delivery Manager )?<?trackingupdates@fedex\\.com>?$";"i"
 | .subject as $subject
 | ($subject|capture("^(?<partial>Part of )?(?<status>Your shipment was delivered|Your shipment is out for delivery today|Your shipment is on the way|Your shipment is scheduled for delivery tomorrow) (?<tracking>[0-9]{12})$";"i")) as $s
 | (.text|gsub("\\s+";" ")) as $body
-| ([ $body|scan("Tracking ID\\s+([0-9]{12})(?![0-9])";"i")|.[0] ]|unique) as $ids
-| if ($ids|length)!=1 or $ids[0]!=$s.tracking then error("missing or conflicting tracking ID") else . end
+| ([ $body|scan("Tracking ID\\s*:?\\s*([0-9]{12})(?![0-9])";"i")|.[0] ]|unique) as $ids
+| ([ $body|scan("Tracking ID(?![A-Za-z])";"i") ]|length) as $labels
+| ([ $body|scan("Tracking ID\\s*:?\\s*[0-9]{12}(?![0-9])";"i") ]|length) as $valid_labels
+| if ($ids|length)!=1 or $ids[0]!=$s.tracking or $labels!=$valid_labels then error("missing, malformed, or conflicting tracking ID") else . end
 | ([ $body|scan("Estimated between\\s+([0-9]{1,2}:[0-9]{2}(?:am|pm))\\s+and\\s+([0-9]{1,2}:[0-9]{2}(?:am|pm))";"i") ]|unique) as $windows
 | ([ $body|scan("(?:Estimated delivery date|Delivered Date)\\s+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\\s+([0-9]{1,2}/[0-9]{1,2}/[0-9]{4})";"i")|.[0]|abbrdate ]|unique) as $dates
 | if ($dates|length)>1 or ($windows|length)>1 then error("ambiguous estimate") else . end
 | (if ($s.status|ascii_downcase)=="your shipment was delivered" then "delivered"
   elif ($s.status|ascii_downcase)=="your shipment is out for delivery today" then "out_for_delivery"
   else "scheduled" end) as $status
+| if $status=="out_for_delivery" and ($message_local_date|dateok) and ($dates|length)==1 and $dates[0]!=$message_local_date then error("today contradicts explicit date")
+  elif ($s.status|ascii_downcase)=="your shipment is scheduled for delivery tomorrow" and ($message_local_date|dateok) and ($dates|length)==1 and $dates[0]!=($message_local_date+"T00:00:00Z"|fromdateiso8601|.+86400|todateiso8601|.[0:10]) then error("tomorrow contradicts explicit date") else . end
 | (if ($dates|length)==1 then $dates[0]
    elif $status=="out_for_delivery" and ($message_local_date|dateok) then $message_local_date
    else null end) as $date
