@@ -17,6 +17,10 @@ class TLSFixture(socketserver.TCPServer):
         self.context = context
         self.messages = []
         self.authenticated = 0
+        self.imap_payload=MAIL
+        self.seen=False
+        self.examine_ok=True
+        self.disconnect_after_examine=False
         super().__init__(('127.0.0.1', 0), handler)
     def get_request(self):
         sock, addr = super().get_request()
@@ -42,6 +46,7 @@ class IMAP(Fixture):
     def handle(self):
         self.send(b'* OK Local mock IMAP\r\n')
         authorized = False
+        read_only = False
         while True:
             line = self.line()
             if not line: return
@@ -56,9 +61,15 @@ class IMAP(Fixture):
                 authorized = self.auth(encoded)
                 self.send(tag+(b' OK authenticated\r\n' if authorized else b' NO authentication failed\r\n'))
             elif action in (b'SELECT', b'EXAMINE') and authorized:
-                self.send(b'* 1 EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY 1] stable\r\n* OK [UIDNEXT 2] next\r\n'+tag+b' OK [READ-WRITE] selected\r\n')
+                read_only=action==b'EXAMINE' and self.server.examine_ok
+                mode=b'READ-ONLY' if read_only else b'READ-WRITE'
+                self.send(b'* 1 EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY 1] stable\r\n* OK [UIDNEXT 2] next\r\n'+tag+b' OK ['+mode+b'] selected\r\n')
+                if action==b'EXAMINE' and self.server.disconnect_after_examine:return
             elif action == b'UID' and args.upper().startswith(b'FETCH 1') and authorized:
-                self.send(b'* 1 FETCH (UID 1 BODY[] {'+str(len(MAIL)).encode()+b'}\r\n'+MAIL+b')\r\n'+tag+b' OK FETCH complete\r\n')
+                if not read_only and b'BODY.PEEK' not in args.upper(): self.server.seen=True
+                payload=self.server.imap_payload
+                try:self.send(b'* 1 FETCH (UID 1 BODY[] {'+str(len(payload)).encode()+b'}\r\n'+payload+b')\r\n'+tag+b' OK FETCH complete\r\n')
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError):return
             elif action == b'LOGOUT':
                 self.send(b'* BYE\r\n'+tag+b' OK LOGOUT\r\n'); return
             else: self.send(tag+b' NO unsupported or unauthorized fixture command\r\n')
@@ -108,6 +119,8 @@ def main():
             try:
                 p=run('imap',imap); assert p.returncode==0 and p.stdout==MAIL, (p.returncode,p.stderr,p.stdout)
                 print('PASS IMAPS TLS + mock app-password authentication + exact message fetch')
+                assert not imap.seen
+                print('PASS IMAP unread status preserved on read-only fixture')
                 p=run('smtp',smtp); assert p.returncode==0 and len(smtp.messages)==1 and b'Mock message only.' in smtp.messages[0], (p.returncode,p.stderr)
                 print('PASS SMTPS TLS + mock app-password authentication + delivery into fixture memory')
                 p=run('imap',imap,b'wrongmockpassword'); assert p.returncode!=0 and not p.stdout
@@ -117,6 +130,24 @@ def main():
                 print('PASS missing TLS trust file rejected')
                 assert imap.authenticated==1 and smtp.authenticated==1
                 print('PASS no credential in client outputs; no external recipient')
+                imap.imap_payload=b'Z'*65536
+                p=run('imap',imap);assert p.returncode==0 and len(p.stdout)==65536 and not imap.seen
+                print('PASS exact 65536-byte bound')
+                imap.imap_payload=b'Z'*65537
+                p=run('imap',imap);assert p.returncode!=0 and not p.stdout and not imap.seen
+                print('PASS oversized fetch fails with no partial output')
+                imap.imap_payload=MAIL
+                if pathlib.Path('/dev/full').exists():
+                    with open('/dev/full','wb') as full:
+                        p=subprocess.run(['./mock-mail','imap',str(imap.server_address[1]),str(cert)],input=PASSWORD+b'\n',stdout=full,stderr=subprocess.PIPE,timeout=12)
+                    assert p.returncode!=0 and b'passed' not in p.stderr
+                    print('PASS output flush failure propagated')
+                imap.examine_ok=False
+                p=run('imap',imap);assert p.returncode!=0 and not p.stdout and not imap.seen
+                print('PASS failure to establish read-only mailbox blocks fetch')
+                imap.examine_ok=True;imap.disconnect_after_examine=True
+                p=run('imap',imap);assert p.returncode!=0 and not p.stdout and not imap.seen
+                print('PASS connection loss cannot silently reopen mailbox read-write')
             finally:
                 imap.shutdown(); smtp.shutdown()
 if __name__=='__main__': main()

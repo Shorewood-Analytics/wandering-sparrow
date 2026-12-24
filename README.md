@@ -7,7 +7,7 @@ Small portable C utilities, with isolated, reproducible synthetic tests. Early e
 | `github-branch` | GET a public GitHub branch via libcurl | Read-only; no token, private-repo access or publisher |
 | `heartbeat-check` | Find gaps in descending UTC epoch timestamps | Caller supplies timestamps; no scheduler or database |
 | `heartbeat-summary` | Count words/characters and bound normalized ASCII output | Input **must already be sanitized and allowlisted**; not a redactor |
-| `mock-mail` | Loopback-only TLS IMAP and SMTP transport probe | Only mock addresses and fake credentials; no real mailbox or recipient |
+| `mock-mail` | Loopback-only TLS IMAP read-only EXAMINE and SMTP transport probe | Only mock addresses and fake credentials; no real mailbox or recipient |
 | `mail-filter` | Candidate classification of normalized carrier messages | FedEx, UPS, USPS, Amazon. Not an authentication or general MIME/HTML parser |
 
 ## Build and test
@@ -17,13 +17,13 @@ C17 compiler, make, pkg-config, and libcurl development headers. Python 3 and Op
 On Debian 13:
 ```sh
 # Only needed on a development or CI machine missing these packages:
-# apt install build-essential pkg-config libcurl4-openssl-dev python3 openssl ca-certificates
+# apt install build-essential pkg-config libcurl4-openssl-dev curl jq python3 openssl ca-certificates
 make
 make test
 make sanitize
 ```
 
-Tests never connect to real mail accounts or ship real messages. GitHub probe argument tests do not make network calls. The loopback mail fixture generates a temporary TLS certificate and deletes it when done.
+Tests never connect to real mail accounts or ship real messages. GitHub probe argument tests do not make network calls. The loopback mail fixture generates a temporary TLS certificate and deletes it when done. IMAP uses a bounded buffer and publishes the message only after a successful fetch. Output write/flush errors fail the command. A mock read-only EXAMINE and blocked reconnect are tested; actual Gmail read-only behavior remains unqualified.
 
 The classifier accepts decoded `From:` and `Subject:` headers, a blank separator, and optional normalized plain text. The TSV output contains carrier, status, partial flag, carrier email sender, tracking ID (if identified), shipment sender (if identified), and `verification_required`. Exit 0 means candidate, 1 means no match, 2 means invalid or ambiguous. Never treat a candidate as authenticated; genuine ingress verification and safe MIME parsing are separate gates. Do not commit real messages, tracking IDs, private repository data, credentials, logs, or raw tool transcripts.
 
