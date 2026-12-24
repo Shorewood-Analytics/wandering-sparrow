@@ -15,7 +15,7 @@ elif "/branches/" in url:
  payload={"name":"ops"}
 elif "heartbeat.json?ref=ops" in url:
  if (root/"saved").exists():
-  payload={"sha":"a"*40,"content":base64.b64encode((root/"saved").read_bytes()).decode()}
+  payload={"sha":"a"*40,"encoding":"base64","content":base64.b64encode((root/"saved").read_bytes()).decode()}
  else: code=404;payload={}
 elif url.endswith("/contents/heartbeat.json"):
  (root/"put-count").write_text(str(int((root/"put-count").read_text())+1))
@@ -56,5 +56,9 @@ with tempfile.TemporaryDirectory() as t:
  print("PASS stale slot refused")
  (d/"mode").write_text("public");p=run();assert p.returncode!=0 and int((d/"put-count").read_text())==3
  print("PASS public repository refused")
+ (d/"mode").write_text("normal")
+ (d/"saved").write_text('{"slot":4100000000}\n{"slot":4200000000}')
+ p=run();assert p.returncode!=0 and int((d/"put-count").read_text())==3
+ print("PASS malformed multiple previous JSON values refuse heartbeat")
  key.chmod(0o644);p=run();assert p.returncode!=0 and int((d/"put-count").read_text())==3
  print("PASS unsafe token permissions rejected")

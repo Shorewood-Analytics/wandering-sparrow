@@ -12,7 +12,7 @@
 
 #define MAX_MESSAGE (2U*1024U*1024U)
 struct buffer { unsigned char *data; size_t bytes,capacity,limit; };
-struct mailbox { int read_only,invalid; uintmax_t uidvalidity; };
+struct mailbox { int read_only,invalid,phase,fetch_count,closed,tagged_ok; uintmax_t uidvalidity,expected_uid; size_t declared; };
 static size_t receive(char *p,size_t size,size_t count,void *opaque){
     struct buffer *b=opaque;
     if(size&&count>SIZE_MAX/size)return 0;
@@ -27,20 +27,53 @@ static size_t receive(char *p,size_t size,size_t count,void *opaque){
     }
     memcpy(b->data+b->bytes,p,n);b->bytes+=n;return n;
 }
+static int prefix(const char*p,size_t n,const char*s){size_t z=strlen(s);return n>=z&&!memcmp(p,s,z);}
+static int readnum(const char*p,size_t n,size_t*i,uintmax_t max,uintmax_t*out){
+    size_t start=*i;uintmax_t x=0;
+    while(*i<n&&p[*i]>='0'&&p[*i]<='9'){
+        unsigned d=(unsigned)(p[*i]-'0');if(x>(max-d)/10)return 0;
+        x=x*10+d;(*i)++;
+    }
+    if(*i==start)return 0;
+    *out=x;return 1;
+}
 static size_t header_readonly(char *p,size_t size,size_t count,void *opaque){
     struct mailbox*m=opaque;if(size&&count>SIZE_MAX/size)return 0;size_t n=size*count;
-    const char marker[]="[READ-ONLY]";
-    for(size_t i=0;i+sizeof marker-1<=n;i++)if(!memcmp(p+i,marker,sizeof marker-1))m->read_only=1;
-    const char v[]="[UIDVALIDITY ";
-    for(size_t i=0;i+sizeof v-1<n;i++)if(!memcmp(p+i,v,sizeof v-1)){
-        size_t j=i+sizeof v-1;uintmax_t x=0;size_t digits=0;
-        while(j<n&&p[j]>='0'&&p[j]<='9'){
-            if(digits++>=10||x>(UINT32_MAX-(uintmax_t)(p[j]-'0'))/10){m->invalid=1;break;}
-            x=x*10+(uintmax_t)(p[j++]-'0');
+    if(n<2||p[n-2]!='\r'||p[n-1]!='\n')return n;
+    size_t end=n-2,at=0;
+    while(at<end&&p[at]!=' ')at++;
+    int tagged=at>0&&at<end&&p[0]!='*'&&p[0]!='+';
+    const char*rest=at<end?p+at+1:p+end;size_t remain=at<end?end-at-1:0;
+    if(prefix(rest,remain,"OK ")){
+        const char *code=rest+3;size_t z=remain-3;
+        if(tagged){
+            if(m->phase==0)m->read_only=prefix(code,z,"[READ-ONLY]");
+            else m->tagged_ok=1;
         }
-        if(!digits||j>=n||p[j]!=']'||!x||(m->uidvalidity&&m->uidvalidity!=x))m->invalid=1;
-        else m->uidvalidity=x;
+        const char uv[]="[UIDVALIDITY ";
+        if(prefix(code,z,uv)){
+            size_t i=sizeof uv-1;uintmax_t x;
+            if(!readnum(code,z,&i,UINT32_MAX,&x)||!x||i>=z||code[i]!=']'||(m->uidvalidity&&m->uidvalidity!=x))m->invalid=1;
+            else m->uidvalidity=x;
+        }
+        if(m->phase&&prefix(code,z,"[READ-WRITE]"))m->invalid=1;
     }
+    if(m->phase==2&&p[0]=='*'){
+        size_t i=2;uintmax_t seq=0,uid=0,len=0;
+        if(prefix(p,end,"* ")&&readnum(p,end,&i,UINT32_MAX,&seq)&&prefix(p+i,end-i," FETCH (")){
+            m->fetch_count++;
+            i+=strlen(" FETCH (");
+            /* Fail closed on unfamiliar layout: UID must accompany the literal. */
+            if(!prefix(p+i,end-i,"UID ")){m->invalid=1;return n;}
+            i+=4;
+            if(!readnum(p,end,&i,UINT32_MAX,&uid)||uid!=m->expected_uid||!prefix(p+i,end-i," BODY[] {")){
+                m->invalid=1;return n;
+            }
+            i+=strlen(" BODY[] {");
+            if(!readnum(p,end,&i,MAX_MESSAGE,&len)||i+1!=end||p[i]!='}'||!len){m->invalid=1;return n;}
+            m->declared=(size_t)len;
+        }
+    }else if(m->phase==2&&end==1&&p[0]==')')m->closed=1;
     return n;
 }
 static curl_socket_t no_reconnect(void *opaque,curlsocktype purpose,struct curl_sockaddr *addr){
@@ -122,7 +155,7 @@ int main(int argc,char**argv){
     SET(CURLOPT_WRITEFUNCTION,receive);SET(CURLOPT_WRITEDATA,&b);
     SET(CURLOPT_CUSTOMREQUEST,"EXAMINE INBOX");SET(CURLOPT_HEADERFUNCTION,header_readonly);SET(CURLOPT_HEADERDATA,&m);
     if(curl_easy_perform(c)!=CURLE_OK||!m.read_only||m.invalid||!m.uidvalidity||(expected_epoch&&m.uidvalidity!=expected_epoch)){fputs("read-only access failed\n",stderr);rc=4;goto done;}
-    b.bytes=0;SET(CURLOPT_HEADERFUNCTION,NULL);SET(CURLOPT_HEADERDATA,NULL);SET(CURLOPT_OPENSOCKETFUNCTION,no_reconnect);
+    b.bytes=0;m.phase=searching?1:2;m.expected_uid=uid;SET(CURLOPT_OPENSOCKETFUNCTION,no_reconnect);
     if(searching){
         b.limit=16384;
         n=snprintf(cmd,sizeof cmd,"UID SEARCH SINCE %s",arg);
@@ -133,9 +166,9 @@ int main(int argc,char**argv){
         if(n<0||(size_t)n>=sizeof url)goto done;
         SET(CURLOPT_URL,url);SET(CURLOPT_CUSTOMREQUEST,NULL);SET(CURLOPT_MAXFILESIZE_LARGE,(curl_off_t)MAX_MESSAGE);
     }
-    if(curl_easy_perform(c)!=CURLE_OK){fputs("read-only operation unsuccessful or oversized\n",stderr);rc=4;goto done;}
+    if(curl_easy_perform(c)!=CURLE_OK||m.invalid||!m.tagged_ok){fputs("read-only operation unsuccessful, ambiguous or oversized\n",stderr);rc=4;goto done;}
     if(searching){rc=search_output(&b,m.uidvalidity)?0:4;goto done;}
-    if(!b.bytes){fputs("no message bytes returned\n",stderr);rc=4;goto done;}
+    if(!b.bytes||m.fetch_count!=1||!m.closed||b.bytes!=m.declared){fputs("incomplete or mismatched message response\n",stderr);rc=4;goto done;}
     if(b.bytes&&fwrite(b.data,1,b.bytes,stdout)!=b.bytes){rc=4;goto done;}
     rc=fflush(stdout)==EOF||ferror(stdout)?4:0;
 done:

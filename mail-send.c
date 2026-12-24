@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <signal.h>
 #include <errno.h>
 #include <stdint.h>
 #include <inttypes.h>
@@ -70,33 +71,46 @@ static int port_ok(const char*s,uintmax_t*p){
     *p=v;return 1;
 }
 int main(int argc,char**argv){
-    const char *sender=NULL,*receiver=NULL,*subject=NULL,*bodyfile=NULL,*photofile=NULL,*ca=NULL;
+    const char *sender=NULL,*receiver=NULL,*subject=NULL,*job=NULL,*bodyfile=NULL,*htmlfile=NULL,*photofile=NULL,*ca=NULL;
     char host[80]="smtps://smtp.gmail.com:465",password[17]={0};
     uintmax_t port;int fixture=0,rc=2,initialized=0;
-    struct content body={0},photo={0};CURL*c=NULL;curl_mime*mime=NULL;struct curl_slist*headers=NULL,*rcpt=NULL;
-    if((argc==6||argc==7)&&!strcmp(argv[1],"--fixture")){
+    struct content body={0},html={0},photo={0};CURL*c=NULL;curl_mime*mime=NULL,*alt=NULL;struct curl_slist*headers=NULL,*rcpt=NULL;
+    if((argc>=7&&argc<=9)&&!strcmp(argv[1],"--fixture")){
         if(!port_ok(argv[2],&port))goto done;
         int n=snprintf(host,sizeof host,"smtps://127.0.0.1:%" PRIuMAX,port);if(n<0||(size_t)n>=sizeof host)goto done;
-        fixture=1;ca=argv[3];sender="mock@example.invalid";receiver="receiver@example.invalid";subject=argv[4];bodyfile=argv[5];if(argc==7)photofile=argv[6];
-    }else if((argc==6||argc==7)&&!strcmp(argv[1],"--send")){
-        sender=argv[2];receiver=argv[3];subject=argv[4];bodyfile=argv[5];if(argc==7)photofile=argv[6];
-    }else{fputs("usage: mail-send --send FROM ONE_RECIPIENT SUBJECT BODYFILE [VERIFIED_JPEG] < app-password\n",stderr);goto done;}
-    if(!email_ok(sender)||!email_ok(receiver)||!subject_ok(subject)||!load(bodyfile,TEXT_CAP,&body)||!text_ok(&body))goto done;
+        fixture=1;ca=argv[3];sender="mock@example.invalid";receiver="receiver@example.invalid";subject=argv[4];job=argv[5];bodyfile=argv[6];if(argc>=8&&strcmp(argv[7],"-"))htmlfile=argv[7];if(argc==9)photofile=argv[8];
+    }else if((argc>=7&&argc<=9)&&!strcmp(argv[1],"--send")){
+        sender=argv[2];receiver=argv[3];subject=argv[4];job=argv[5];bodyfile=argv[6];if(argc>=8&&strcmp(argv[7],"-"))htmlfile=argv[7];if(argc==9)photofile=argv[8];
+    }else{fputs("usage: mail-send --send FROM ONE_RECIPIENT SUBJECT JOB_HEX_ID TEXTFILE [HTMLFILE|-] [VERIFIED_JPEG] < app-password\n",stderr);goto done;}
+    if(!email_ok(sender)||!email_ok(receiver)||!subject_ok(subject)||strlen(job)<32||strlen(job)>64||strspn(job,"0123456789abcdef")!=strlen(job)||!load(bodyfile,TEXT_CAP,&body)||!text_ok(&body))goto done;
+    if(htmlfile&&(!load(htmlfile,TEXT_CAP,&html)||!text_ok(&html)))goto done;
     if(photofile&&(!load(photofile,PHOTO_CAP,&photo)||photo.len<4||photo.bytes[0]!=0xff||photo.bytes[1]!=0xd8||photo.bytes[photo.len-2]!=0xff||photo.bytes[photo.len-1]!=0xd9))goto done;
     if(!password_read(password))goto done;
     rc=3;if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK)goto done;initialized=1;
     c=curl_easy_init();if(!c)goto done;
     mime=curl_mime_init(c);if(!mime)goto done;
-    curl_mimepart*part=curl_mime_addpart(mime);
+    curl_mimepart*part=NULL;curl_mime*text_parent=mime;
+    if(htmlfile){
+        part=curl_mime_addpart(mime);alt=curl_mime_init(c);
+        if(!part||!alt||curl_mime_type(part,"multipart/alternative")!=CURLE_OK||curl_mime_subparts(part,alt)!=CURLE_OK)goto done;
+        text_parent=alt;alt=NULL; /* owned by parent after successful subparts call */
+    }
+    part=curl_mime_addpart(text_parent);
     if(!part||curl_mime_data(part,(const char*)body.bytes,body.len)!=CURLE_OK||
        curl_mime_type(part,"text/plain; charset=utf-8")!=CURLE_OK||curl_mime_encoder(part,"quoted-printable")!=CURLE_OK)goto done;
+    if(htmlfile){
+        part=curl_mime_addpart(text_parent);
+        if(!part||curl_mime_data(part,(const char*)html.bytes,html.len)!=CURLE_OK||
+           curl_mime_type(part,"text/html; charset=utf-8")!=CURLE_OK||curl_mime_encoder(part,"quoted-printable")!=CURLE_OK)goto done;
+    }
     if(photofile){
         part=curl_mime_addpart(mime);
         if(!part||curl_mime_data(part,(const char*)photo.bytes,photo.len)!=CURLE_OK||
            curl_mime_type(part,"image/jpeg")!=CURLE_OK||curl_mime_filename(part,"delivery-photo.jpg")!=CURLE_OK||
            curl_mime_encoder(part,"base64")!=CURLE_OK)goto done;
     }
-    if(!header(&headers,"From",sender)||!header(&headers,"To",receiver)||!header(&headers,"Subject",subject))goto done;
+    char msgid[128];int midlen=snprintf(msgid,sizeof msgid,"<%s@wandering-sparrow.invalid>",job);
+    if(midlen<0||(size_t)midlen>=sizeof msgid||!header(&headers,"From",sender)||!header(&headers,"To",receiver)||!header(&headers,"Subject",subject)||!header(&headers,"Message-ID",msgid))goto done;
     rcpt=curl_slist_append(NULL,receiver);if(!rcpt)goto done;
 #define SET(opt,val) do{if(curl_easy_setopt(c,opt,val)!=CURLE_OK)goto done;}while(0)
     SET(CURLOPT_URL,host);SET(CURLOPT_PROTOCOLS_STR,"smtps");SET(CURLOPT_USERNAME,sender);SET(CURLOPT_PASSWORD,password);
@@ -108,10 +122,16 @@ int main(int argc,char**argv){
     CURLcode res=curl_easy_perform(c);long status=0;
     if(curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status)!=CURLE_OK)goto done;
     if(res!=CURLE_OK||status!=250){fputs("SMTP acceptance not confirmed; do not blindly retry\n",stderr);rc=4;}
-    else{if(puts("SMTP accepted (not recipient delivery confirmation)")==EOF||fflush(stdout)==EOF)rc=4;else rc=0;}
+    else{
+        /* Accepted upstream, even if reporting failed. Never return a retryable ambiguity code. */
+        (void)signal(SIGPIPE,SIG_IGN);
+        if(printf("SMTP accepted id=%s (not recipient delivery confirmation)\n",job)<0||fflush(stdout)==EOF||ferror(stdout)){
+            fputs("SMTP accepted, local receipt write failed; do not retry\n",stderr);rc=5;
+        }else rc=0;
+    }
 done:
     if(c)curl_easy_cleanup(c);
-    curl_mime_free(mime);curl_slist_free_all(headers);curl_slist_free_all(rcpt);
+    curl_mime_free(alt);curl_mime_free(mime);curl_slist_free_all(headers);curl_slist_free_all(rcpt);
     if(initialized)curl_global_cleanup();
-    free(body.bytes);free(photo.bytes);erase(password,sizeof password);return rc;
+    free(body.bytes);free(html.bytes);free(photo.bytes);erase(password,sizeof password);return rc;
 }

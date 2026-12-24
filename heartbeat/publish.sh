@@ -35,10 +35,10 @@ request(){
 }
 http=$(request "$api") || { echo 'Repository verification failed' >&2; exit 3; }
 [ "$http" = 200 ] || { echo 'Repository verification failed' >&2; exit 3; }
-jq -e --arg name "$owner/$repo" '.private==true and (.full_name|ascii_downcase)==($name|ascii_downcase)' "$tmp/response" >/dev/null ||
+jq -se --arg name "$owner/$repo" 'length==1 and (.[0].private==true and (.[0].full_name|ascii_downcase)==($name|ascii_downcase))' "$tmp/response" >/dev/null ||
  { echo 'Refusing nonprivate or mismatched repository' >&2; exit 3; }
 http=$(request "$api/branches/$branch") || exit 3
-[ "$http" = 200 ] && jq -e --arg branch "$branch" '.name==$branch' "$tmp/response" >/dev/null || { echo 'Branch unavailable' >&2; exit 3; }
+[ "$http" = 200 ] && jq -se --arg branch "$branch" 'length==1 and .[0].name==$branch' "$tmp/response" >/dev/null || { echo 'Branch unavailable' >&2; exit 3; }
 now=$(date +%s); case "$now" in ''|*[!0-9]*) exit 3;; esac
 # UTC slot makes repeating the same job idempotent. Job counts are bounded allowlisted data.
 slot=$((now / (cadence*60) * cadence*60))
@@ -48,9 +48,9 @@ sha=''
 http=$(request "$api/contents/heartbeat.json?ref=$branch") || exit 3
 case "$http" in
   200)
-    sha=$(jq -er '.sha|select(type=="string" and test("^[0-9a-f]{40}$"))' "$tmp/response") || exit 3
-    jq -er '.content|select(type=="string" and length<=16384)' "$tmp/response" | base64 -d > "$tmp/previous" || exit 3
-    prev=$(jq -er '.slot|select(type=="number" and floor==. and .>=0 and .<=253402300799)' "$tmp/previous") || exit 3
+    sha=$(jq -ser 'select(length==1)|.[0].sha|select(type=="string" and test("^[0-9a-f]{40}$"))' "$tmp/response") || exit 3
+    jq -ser 'select(length==1 and .[0].encoding=="base64")|.[0].content|select(type=="string" and length<=16384)' "$tmp/response" | base64 -d > "$tmp/previous" || exit 3
+    prev=$(jq -ser 'select(length==1)|.[0]|select(type=="object" and (keys==["failed","ok","slot","status"]) and (.status|IN("OK","DEGRADED","FAIL")) and all(.ok,.failed;type=="number" and floor==. and .>=0 and .<=999999))|.slot|select(type=="number" and floor==. and .>=0 and .<=253402300799 and .%300==0)' "$tmp/previous") || exit 3
     if [ "$prev" -gt "$slot" ]; then echo 'Stale heartbeat refused' >&2; exit 3; fi
     if [ "$prev" -eq "$slot" ]; then
       if cmp -s "$tmp/previous" "$tmp/body"; then echo "OK heartbeat already published for slot $slot"; exit 0; fi
@@ -66,6 +66,6 @@ jq -cn --arg branch "$branch" --arg sha "$sha" --rawfile content "$tmp/encoded" 
 http=$(request --request PUT --header 'Content-Type: application/json' --data-binary "@$tmp/request" "$api/contents/heartbeat.json") ||
   { echo 'Heartbeat commit uncertain; reconcile on next run, no blind retry' >&2; exit 4; }
 case "$http" in 200|201) ;; *) echo "Heartbeat not confirmed (HTTP $http)" >&2; exit 4;; esac
-commit=$(jq -er '.commit.sha|select(type=="string" and test("^[0-9a-f]{40}$"))' "$tmp/response") ||
+commit=$(jq -ser 'select(length==1)|.[0].commit.sha|select(type=="string" and test("^[0-9a-f]{40}$"))' "$tmp/response") ||
   { echo 'Heartbeat commit uncertain: missing receipt' >&2; exit 4; }
 printf 'OK heartbeat slot=%s commit=%s\n' "$slot" "$commit"
