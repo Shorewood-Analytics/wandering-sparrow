@@ -55,3 +55,8 @@ rc=0
 printf '%s\n' '{}' | XDG_CONFIG_HOME="$tmp/absent-collection-config" "$p/bin/wsp" brief-collect >"$tmp/collect-out" 2>/dev/null || rc=$?
 [ "$rc" -eq 2 ] && [ ! -s "$tmp/collect-out" ]
 echo 'PASS installed explicit collector refuses absent private configuration without network'
+
+rc=0
+printf '%s\n' '{}' | XDG_CONFIG_HOME="$tmp/absent-collection-config" "$p/bin/wsp" brief-collect --all-mail >"$tmp/collect-all-out" 2>/dev/null || rc=$?
+[ "$rc" -eq 2 ] && [ ! -s "$tmp/collect-all-out" ]
+echo 'PASS installed explicit All Mail collector refuses absent private configuration without network'

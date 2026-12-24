@@ -124,6 +124,49 @@ with tempfile.TemporaryDirectory() as tmp:
             except ValueError:pass
             else:raise AssertionError("invalid source configuration accepted")
             print("PASS invalid report or source rules fail before any mailbox operation")
+            # All Mail is explicit, no mixed-folder enumeration. The fixture
+            # refuses an INBOX selection when the test declares archived mail.
+            names={"one":"[Gmail]/Tous les messages","two":"[Gmail]/Alle Nachrichten"}
+            for alias,server in servers.items():
+                server.required_folder=names[alias].encode()
+                server.list_response=b'* LIST (\\All) "/" "'+server.required_folder+b'"\r\n'
+                server.imap_commands.clear()
+            two.internaldate=b"22-Dec-2026 09:15:00 -0700"
+            one.imap_payload=raw.replace(b"Appointment tomorrow",b"Appointment archived")
+            all_calls=[]
+            def all_fetch(alias,op,*args,folder=None):
+                all_calls.append((alias,op,folder))
+                params=[str(here.parent/"mail-fetch")]
+                if folder is not None:params+=["--all-mail",folder]
+                p=subprocess.run(params+["--fixture",str(servers[alias].server_address[1]),str(cert),op,*map(str,args)],input=mock.PASSWORD+b"\n",capture_output=True,timeout=25)
+                if p.returncode:raise c.Incomplete("All Mail fixture failed")
+                return p.stdout
+            z=c.collect(rules,req,all_fetch,lambda:cutoff+1,all_mail=True)
+            assert z["collection"]["mailbox_scope"]=="gmail_all_special_use_only" and z["collection"]["candidate_uids"]==2 and z["coverage"]["expected"]==1 and "Appointment archived" in z["brief"]["plain"]
+            assert all_calls[:2]==[("one","discover-all",None),("two","discover-all",None)]
+            assert all(folder==names[a] for a,op,folder in all_calls[2:]) and not any(a=="two" and o=="read" for a,o,_ in all_calls)
+            assert all(args.strip(b'"')==names[a].encode() for a,server in servers.items() for action,args in server.imap_commands if action in (b"SELECT",b"EXAMINE"))
+            assert c.scoped_alias("one",names["one"]) not in ("one",c.scoped_alias("two",names["one"]),c.scoped_alias("one",names["two"]))
+            print("PASS distinct localized All Mail scopes reconcile archived notice without INBOX read; bounded scope-specific identity")
+            def reject_all(fetcher,request=req):
+                try:c.collect(rules,request,fetcher,lambda:cutoff+1,all_mail=True)
+                except (ValueError,KeyError):return
+                raise AssertionError("invalid All Mail accepted")
+            calls_before=len(all_calls)
+            reject_all(all_fetch,dict(req,greeting=""))
+            assert len(all_calls)==calls_before
+            def missing(a,o,*args,folder=None):
+                return b"" if a=="two" and o=="discover-all" else all_fetch(a,o,*args,folder=folder)
+            reject_all(missing)
+            n=0
+            def rename(a,o,*args,folder=None):
+                global n
+                if a=="one" and o=="search":
+                    n+=1
+                    if n==2:one.list_response=b'* LIST (\\All) "/" "Different name"\r\n'
+                return all_fetch(a,o,*args,folder=folder)
+            reject_all(rename)
+            print("PASS absent All Mail, invalid preflight and renamed folder on reconciliation fail closed")
         finally:
             one.shutdown();two.shutdown()
     password=d/"app-password";password.write_bytes(mock.PASSWORD+b"\n");password.chmod(0o600)
