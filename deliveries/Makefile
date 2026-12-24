@@ -3,4 +3,5 @@ all:
 test:
 	python3 test-normalize.py
 	python3 test-fedex.py
+	python3 test-intake.py
 clean:

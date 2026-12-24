@@ -18,3 +18,10 @@ __pycache__/
 *.token
 rules.json
 .env.*
+/pool/*.o
+/pool/*.a
+/pool/test-pool
+/pool/test-abi
+/vision/frame-diff
+scope.json
+*.ppm

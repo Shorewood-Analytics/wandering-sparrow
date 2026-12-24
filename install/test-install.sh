@@ -17,6 +17,10 @@ grep -q '@example.invalid' "$c/wandering-sparrow/rules.json"
 echo 'PASS reinstall keeps configuration and previous release'
 printf '%s' '{"messages":[{"id":"1","epoch":1,"sender":"notice@example.invalid","subject":"Notice","preview":"Routine","bulk":true,"direct":false,"important":false}]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" digest | jq -e '.healthcare|length==1' >/dev/null
 echo 'PASS installed digest honors private rules config'
+printf '%s' '{"messages":[{"id":"1","epoch":1,"sender":"notice@example.invalid","subject":"Notice","preview":"Routine","bulk":true,"direct":false,"important":false}]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" classify | jq -e '.[0].importance=="important" and .[0].reason=="healthcare_allowlist"' >/dev/null
+echo 'PASS installed classifier explains healthcare priority'
+[ -f "$p/libexec/wandering-sparrow/current/pool/wsp_pool.h" ] && [ -f "$p/libexec/wandering-sparrow/current/pool/libwsp_pool.a" ]
+echo 'PASS installed native pool header and static archive'
 sh install/install.sh "$p" "$c" >/dev/null
 [ "$(find "$p/libexec/wandering-sparrow/releases" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 2 ]
 echo 'PASS third install preserves only current and previous'
@@ -29,3 +33,12 @@ q="$tmp/other"; mkdir -p "$q/bin"; printf '%s\n' 'unrelated' > "$q/bin/wsp"
 rc=0; sh install/install.sh "$q" "$c" >/dev/null 2>&1 || rc=$?
 [ "$rc" -ne 0 ] && grep -qx unrelated "$q/bin/wsp"
 echo 'PASS unrelated launcher never overwritten'
+printf '%s' '{"messages":[]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" brief-scope >"$tmp/scope-output" 2>/dev/null && exit 1
+[ ! -s "$tmp/scope-output" ]
+(umask 077; printf '%s\n' '{"sources":[{"sender":"notice@example.invalid","care_subject_prefixes":["Appointment"],"exclude_subject_prefixes":["Sign-in"]}]}' > "$c/wandering-sparrow/scope.json")
+printf '%s' '{"messages":[]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" brief-scope | jq -e '.authorization=="offline_candidates_only"' >/dev/null
+echo 'PASS installed strict scope requires private explicit configuration'
+printf 'P6\n1 1\n255\n\000\000\000' > "$tmp/a.ppm"
+printf 'P6\n1 1\n255\n\000\001\000' > "$tmp/b.ppm"
+"$p/bin/wsp" frame-diff "$tmp/a.ppm" "$tmp/b.ppm" | jq -e '.changed_pixels==1' >/dev/null
+echo 'PASS installed native frame comparison'
