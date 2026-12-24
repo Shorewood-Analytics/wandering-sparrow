@@ -9,10 +9,11 @@ Small portable C utilities, with isolated, reproducible synthetic tests. Early e
 | `heartbeat-summary` | Count words/characters and bound normalized ASCII output | Input **must already be sanitized and allowlisted**; not a redactor |
 | `mock-mail` | Loopback-only TLS IMAP read-only EXAMINE and SMTP transport probe | Only mock addresses and fake credentials; no real mailbox or recipient |
 | `mail-filter` | Candidate classification of normalized carrier messages | FedEx, UPS, USPS, Amazon. Not an authentication or general MIME/HTML parser |
+| [weather](weather/README.md) | Keyless station weather, measured AirNow, per-pollutant local observations and optional personal-use model forecasts | Runtime location only; no persistent DB, live email send or site deployment |
 
 ## Build and test
 
-C17 compiler, make, pkg-config, and libcurl development headers. Python 3 and OpenSSL are only needed for synthetic tests. The programs themselves do not require Python.
+C17 compiler, make, pkg-config, and libcurl development headers. Python 3 and OpenSSL are only needed for synthetic tests. The programs themselves do not require Python. The weather wrappers use curl and jq (both native tools).
 
 On Debian 13:
 ```sh
@@ -30,3 +31,7 @@ The classifier accepts decoded `From:` and `Subject:` headers, a blank separator
 ## Portability and release gates
 
 Targets: existing Debian 13 x86_64 test environment; GitHub CI is configured for Debian 13 containers on x86_64 and arm64. No tested Pi hardware, macOS or Windows deployment yet. No scheduled jobs, automatic merges, releases, or live system changes. Treat CI failures as review items; approve fixes through pull requests.
+
+### Delivery mail adapter (candidate only)
+
+The bounded MIME/HTML normalizer and FedEx candidate extraction are in [deliveries/](deliveries/README.md). They use existing standard-library MIME/HTML handling and jq, without AI, an account password, a database, or remote image loads. No calendar integration or mail send is enabled.

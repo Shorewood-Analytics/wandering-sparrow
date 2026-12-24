@@ -50,3 +50,12 @@ raw("oversized header",b"From: "+b"x"*5000+b"\n\n",2)
 raw("missing separator",f"From: {F}\nSubject: Your shipment was delivered {T}\n".encode(),2)
 raw("oversized stream",f"From: {F}\nSubject: Your shipment was delivered {T}\n\n".encode()+b"X\n"*270000,2)
 raw("spoofed Authentication-Results cannot authorize",f"From: {F}\nSubject: Your shipment was delivered {T}\nAuthentication-Results: mx.google.com; dmarc=pass header.from=fedex.com\n\n".encode(),0)
+
+test("FedEx inline tracking conflict",F,"Your shipment was delivered "+T,"Tracking ID: 999999999999\n",expected=2)
+test("UPS inline labels",U,"UPS Update: Package Scheduled for Delivery Today","Tracking Number: "+Z+"\nShipper: Synthetic Shop\n",fields=row("ups","scheduled",0,"mcinfo@ups.com",Z,"Synthetic Shop"))
+test("Incomplete label followed by label",U,"UPS Update: Package Scheduled for Delivery Today","Tracking Number:\nShipper: Synthetic Shop\n",expected=2)
+if os.path.exists("/dev/full"):
+    with open("/dev/full","wb") as sink:
+        p=subprocess.run([BIN],input=f"From: {F}\nSubject: Your shipment was delivered {T}\n\n".encode(),stdout=sink,stderr=subprocess.PIPE,timeout=3)
+    assert p.returncode==2,p.returncode
+    print("PASS mail-filter output failure")

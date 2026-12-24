@@ -25,3 +25,9 @@ run 2 negative '-42\n' 720 1800 2800
 run 2 unterminated '2800' 720 1800 2800
 run 2 bad-window '2800\n' 0 1800 2800
 run 1 empty-single-interval '' 600 600 2800
+if [ -e /dev/full ]; then
+    rc=0
+    printf '2800\n2200\n1600\n1000\n' | ./heartbeat-check 720 1800 2800 >/dev/full || rc=$?
+    [ "$rc" -eq 2 ] || exit 1
+    echo 'PASS heartbeat output failure'
+fi

@@ -55,5 +55,6 @@ int main(int argc, char **argv) {
     }
     printf("%s heartbeats=%" PRIuMAX " gaps=%" PRIuMAX "\n",
            gaps ? "FAIL" : "OK", count, gaps);
+    if (fflush(stdout)==EOF || ferror(stdout)) return 2;
     return gaps ? 1 : 0;
 }

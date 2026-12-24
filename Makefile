@@ -8,6 +8,7 @@ PROGRAMS = github-branch heartbeat-check heartbeat-summary mock-mail mail-filter
 .PHONY: all test sanitize clean
 all: $(PROGRAMS)
 	@if [ -f weather/Makefile ]; then $(MAKE) -C weather all; fi
+	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries all; fi
 github-branch: github-branch.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(CURL_CFLAGS) $< $(LDFLAGS) $(CURL_LIBS) -o $@
 mock-mail: mock-mail.c
@@ -25,6 +26,7 @@ test: all
 	python3 test-mock.py
 	python3 test-filter.py
 	@if [ -f weather/Makefile ]; then $(MAKE) -C weather test; fi
+	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries test; fi
 sanitize:
 	$(MAKE) clean
 	$(MAKE) test CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"
@@ -32,3 +34,4 @@ sanitize:
 clean:
 	rm -f $(PROGRAMS) test-output.tmp summary-output.tmp
 	@if [ -f weather/Makefile ]; then $(MAKE) -C weather clean; fi
+	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries clean; fi
