@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <time.h>
+#include <unistd.h>
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"FAIL pthread test at line %d\n",__LINE__);exit(1);}}while(0)
 static int noop(void *x){(void)x;return 0;}
 static int error_job(void *x){(void)x;return 1;}
@@ -23,6 +24,7 @@ static void await_gate(gate*g,size_t n){
     CHECK(!pthread_mutex_unlock(&g->lock));
 }
 static void release_gate(gate*g){CHECK(!pthread_mutex_lock(&g->lock));g->release=1;CHECK(!pthread_cond_broadcast(&g->cv));CHECK(!pthread_mutex_unlock(&g->lock));}
+static void *delayed_release(void*arg){struct timespec delay={0,50000000};nanosleep(&delay,NULL);release_gate(arg);return NULL;}
 static void clear_gate(gate*g){CHECK(!pthread_cond_destroy(&g->cv));CHECK(!pthread_mutex_destroy(&g->lock));}
 typedef struct{wsp_pool*p;int rc;} submitter;
 static void *blocking_producer(void*arg){submitter*s=arg;s->rc=wsp_pool_submit(s->p,noop,NULL);return NULL;}
@@ -39,6 +41,7 @@ static int nested(void*arg){
 typedef struct{atomic_uint n;atomic_int result;} completion;
 static void completed(void*ctx,int rc){completion*c=ctx;atomic_store(&c->result,rc);atomic_fetch_add(&c->n,1);}
 int main(void){
+    alarm(15);
     wsp_pool*p=NULL;wsp_pool_stats s;
     CHECK(wsp_pool_create(&p,0,1,0)==EINVAL&&!p);
     CHECK(wsp_pool_create(&p,1,0,0)==EINVAL&&!p);
@@ -102,5 +105,13 @@ int main(void){
     CHECK(wsp_pool_try_submit_async(p,noop,NULL,completed,&c)==ECANCELED);
     CHECK(!wsp_pool_destroy(p)&&atomic_load(&c.n)==1);clear_gate(&adaptive);
     puts("PASS async completion reports result once, rejected job has no callback");
-    return 0;
+    CHECK(!wsp_pool_create(&p,4,4,0));CHECK(!wsp_pool_set_limit(p,1));
+    gate drain={.lock=PTHREAD_MUTEX_INITIALIZER,.cv=PTHREAD_COND_INITIALIZER};
+    CHECK(!wsp_pool_submit(p,gated,&drain));await_gate(&drain,1);
+    CHECK(!wsp_pool_submit(p,noop,NULL)&&!wsp_pool_submit(p,noop,NULL));
+    pthread_t releaser;CHECK(!pthread_create(&releaser,NULL,delayed_release,&drain));
+    /* Destroy itself closes and joins while a job is gated and backlog remains. */
+    CHECK(!wsp_pool_destroy(p));CHECK(!pthread_join(releaser,NULL));clear_gate(&drain);
+    puts("PASS direct destroy drains lowered-limit queue and wakes all sleeping workers");
+    alarm(0);return 0;
 }

@@ -58,19 +58,20 @@ static size_t header_readonly(char *p,size_t size,size_t count,void *opaque){
         }
         if(m->phase&&prefix(code,z,"[READ-WRITE]"))m->invalid=1;
     }
+    if(m->phase&&m->invalid)return 0;
     if(m->phase==2&&p[0]=='*'){
         size_t i=2;uintmax_t seq=0,uid=0,len=0;
         if(prefix(p,end,"* ")&&readnum(p,end,&i,UINT32_MAX,&seq)&&prefix(p+i,end-i," FETCH (")){
             m->fetch_count++;
             i+=strlen(" FETCH (");
             /* Fail closed on unfamiliar layout: UID must accompany the literal. */
-            if(!prefix(p+i,end-i,"UID ")){m->invalid=1;return n;}
+            if(!prefix(p+i,end-i,"UID ")){m->invalid=1;return 0;}
             i+=4;
             if(!readnum(p,end,&i,UINT32_MAX,&uid)||uid!=m->expected_uid||!prefix(p+i,end-i," BODY[] {")){
-                m->invalid=1;return n;
+                m->invalid=1;return 0;
             }
             i+=strlen(" BODY[] {");
-            if(!readnum(p,end,&i,MAX_MESSAGE,&len)||i+1!=end||p[i]!='}'||!len){m->invalid=1;return n;}
+            if(!readnum(p,end,&i,MAX_MESSAGE,&len)||i+1!=end||p[i]!='}'||!len){m->invalid=1;return 0;}
             m->declared=(size_t)len;
         }
     }else if(m->phase==2&&end==1&&p[0]==')')m->closed=1;

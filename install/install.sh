@@ -49,7 +49,7 @@ for f in github-branch heartbeat-check heartbeat-summary mail-filter mail-fetch 
 for f in airnow-select airnow-site weather.sh forecast-brief.sh; do install -m 755 "weather/$f" "$stage/weather/$f"; done
 for f in weather-format.jq model-format.jq forecast-brief.jq; do install -m 644 "weather/$f" "$stage/weather/$f"; done
 for f in normalize-mail.py intake.py fedex-candidate.jq; do install -m 644 "deliveries/$f" "$stage/deliveries/$f"; done
-for f in digest-rank.jq digest-config.jq classify-config.jq digest-lib.jq compose.jq; do install -m 644 "briefing/$f" "$stage/briefing/$f"; done
+for f in digest-rank.jq classify-rank.jq run-rules.py digest-lib.jq compose.jq; do install -m 644 "briefing/$f" "$stage/briefing/$f"; done
 install -m 644 pool/wsp_pool.h pool/libwsp_pool.a "$stage/pool/"
 install -m 755 pdf/preview.sh "$stage/pdf/preview.sh"
 install -m 755 heartbeat/publish.sh "$stage/heartbeat/publish.sh"

@@ -55,7 +55,7 @@ def normalize_envelope(raw, alias, uidvalidity, uid, epoch, important=False, dir
         pass  # preserve a visible subject-only candidate rather than omitting the notice
     preview = clean(body["text"], 975) if body is not None else "Body unavailable; inspect source message"
     record = {"id": hashlib.sha256(f"{alias}:{uidvalidity}:{uid}".encode()).hexdigest(),
-        "epoch": epoch, "sender": address, "subject": "[Unverified] " + clean(str(subject), 386),
+        "epoch": epoch, "copy_fingerprint": hashlib.sha256(raw).hexdigest(), "sender_authentication":"not_verified", "sender": address, "subject": "[Unverified] " + clean(str(subject), 386),
         "preview": "Sender unverified. " + preview, "bulk": bulk,
         "important": bool(important), "direct": bool(direct)}
     return {"message": record, "delivery_input": body,

@@ -10,7 +10,7 @@ p=run(raw);assert p.returncode==0,p.stderr
 j=json.loads(p.stdout);assert j["message"]["epoch"]==1798129800 and j["message"]["bulk"] and j["sender_authentication"]=="not_verified" and j["message"]["subject"].startswith("[Unverified]")
 print("PASS intake uses independent receipt time and marks candidate sender")
 p=run(raw);assert json.loads(p.stdout)["message"]["id"]==j["message"]["id"]
-p=run(raw,[*ARGS[:3],"other",*ARGS[4:]]);assert p.returncode==0 and json.loads(p.stdout)["message"]["id"]!=j["message"]["id"]
+p=run(raw,[*ARGS[:3],"other",*ARGS[4:]]);assert p.returncode==0 and json.loads(p.stdout)["message"]["id"]!=j["message"]["id"] and json.loads(p.stdout)["message"]["copy_fingerprint"]==j["message"]["copy_fingerprint"]
 print("PASS intake stable mailbox-scoped UID identity")
 m.add_alternative("<p>Conflicting alternative</p>",subtype="html")
 p=run(m.as_bytes());j=json.loads(p.stdout);assert p.returncode==0 and j["body_state"]=="unavailable" and j["delivery_input"] is None and "inspect source" in j["message"]["preview"]

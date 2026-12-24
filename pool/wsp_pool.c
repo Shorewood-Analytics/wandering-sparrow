@@ -29,12 +29,14 @@ static void *worker(void *arg){
             invariant(pthread_cond_wait(&p->not_empty,&p->lock));
         if(!p->queued&&p->closed){unlock(p);break;}
         job j=p->queue[p->head];p->head=(p->head+1)%p->capacity;p->queued--;p->active++;
+        if(p->closed&&!p->queued)invariant(pthread_cond_broadcast(&p->not_empty));
         invariant(pthread_cond_signal(&p->not_full));unlock(p);
         int result=j.fn(j.arg);
         if(j.done)j.done(j.context,result);
         lock(p);p->active--;p->completed++;if(result)p->failed++;
         if(!p->queued&&!p->active)invariant(pthread_cond_broadcast(&p->idle));
-        if(p->queued&&p->active<p->limit)invariant(pthread_cond_signal(&p->not_empty));
+        if(p->closed&&!p->queued)invariant(pthread_cond_broadcast(&p->not_empty));
+        else if(p->queued&&p->active<p->limit)invariant(pthread_cond_signal(&p->not_empty));
         unlock(p);
     }
     worker_pool=NULL;return NULL;
