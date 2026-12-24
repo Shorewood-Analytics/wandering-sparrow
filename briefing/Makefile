@@ -2,5 +2,6 @@
 all:
 test:
 	python3 test-digest.py
+	python3 test-classify.py
 	python3 test-compose.py
 clean:

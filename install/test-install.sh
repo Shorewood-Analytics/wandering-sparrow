@@ -17,6 +17,10 @@ grep -q '@example.invalid' "$c/wandering-sparrow/rules.json"
 echo 'PASS reinstall keeps configuration and previous release'
 printf '%s' '{"messages":[{"id":"1","epoch":1,"sender":"notice@example.invalid","subject":"Notice","preview":"Routine","bulk":true,"direct":false,"important":false}]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" digest | jq -e '.healthcare|length==1' >/dev/null
 echo 'PASS installed digest honors private rules config'
+printf '%s' '{"messages":[{"id":"1","epoch":1,"sender":"notice@example.invalid","subject":"Notice","preview":"Routine","bulk":true,"direct":false,"important":false}]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" classify | jq -e '.[0].importance=="important" and .[0].reason=="healthcare_allowlist"' >/dev/null
+echo 'PASS installed classifier explains healthcare priority'
+[ -f "$p/libexec/wandering-sparrow/current/pool/wsp_pool.h" ] && [ -f "$p/libexec/wandering-sparrow/current/pool/libwsp_pool.a" ]
+echo 'PASS installed native pool header and static archive'
 sh install/install.sh "$p" "$c" >/dev/null
 [ "$(find "$p/libexec/wandering-sparrow/releases" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 2 ]
 echo 'PASS third install preserves only current and previous'

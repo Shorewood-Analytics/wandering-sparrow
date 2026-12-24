@@ -35,8 +35,12 @@ jobs:
           pkg-config --modversion libcurl
       - name: Optimized build and synthetic tests
         run: make test
+      - name: C ABI smoke test (C++ client, C library)
+        run: make -C pool abi
       - name: Address and undefined-behavior sanitizers
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1
         run: make sanitize
+      - name: C23 compiler compatibility (C17 remains default)
+        run: make check-c23
