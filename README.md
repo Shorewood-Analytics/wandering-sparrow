@@ -31,3 +31,7 @@ The classifier accepts decoded `From:` and `Subject:` headers, a blank separator
 ## Portability and release gates
 
 Targets: existing Debian 13 x86_64 test environment; GitHub CI is configured for Debian 13 containers on x86_64 and arm64. No tested Pi hardware, macOS or Windows deployment yet. No scheduled jobs, automatic merges, releases, or live system changes. Treat CI failures as review items; approve fixes through pull requests.
+
+### Delivery mail adapter (candidate only)
+
+The bounded MIME/HTML normalizer and FedEx candidate extraction are in [deliveries/](deliveries/README.md). They use existing standard-library MIME/HTML handling and jq, without AI, an account password, a database, or remote image loads. No calendar integration or mail send is enabled.
