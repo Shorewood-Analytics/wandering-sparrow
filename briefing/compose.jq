@@ -1,5 +1,5 @@
 # Strict rendering, no network, no implicit truncation of required notices.
-def clean: type=="string" and length>0 and length<=550 and all(explode[]; .>=32 and .!=127);
+def clean: type=="string" and length>0 and length<=550 and test("[^\\s]") and all(explode[]; .>=32 and (.<127 or .>159) and .!=1564 and .!=8206 and .!=8207 and (.<8234 or .>8238) and (.<8294 or .>8297));
 def urlok: type=="string" and length<=2048 and (test("^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:[/?#][A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*)?$") or test("^tel:\\+?[0-9]{3,18}$"));
 def section: IN("calendar","parcel","healthcare","task","weather");
 def rowok: (.kind|section) and (.text|clean) and (.url==null or (.url|urlok));

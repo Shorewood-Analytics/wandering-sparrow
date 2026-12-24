@@ -42,3 +42,5 @@ printf 'P6\n1 1\n255\n\000\000\000' > "$tmp/a.ppm"
 printf 'P6\n1 1\n255\n\000\001\000' > "$tmp/b.ppm"
 "$p/bin/wsp" frame-diff "$tmp/a.ppm" "$tmp/b.ppm" | jq -e '.changed_pixels==1' >/dev/null
 echo 'PASS installed native frame comparison'
+printf '%s' '{"window":{"start":100,"end":200},"expected_ids":[],"messages":[],"date":"Thursday","greeting":"Good morning","signature":["Respectfully,","Assistant"],"records":[]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" brief-preview | jq -e '.authorization=="offline_preview_only" and .brief.action=="noop"' >/dev/null
+echo 'PASS installed manifest-reconciled offline preview'
