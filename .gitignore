@@ -1,0 +1,10 @@
+/github-branch
+/heartbeat-check
+/heartbeat-summary
+/mock-mail
+/mail-filter
+/*.tmp
+/__pycache__/
+*.pem
+*.key
+.env

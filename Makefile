@@ -1,0 +1,31 @@
+CC ?= cc
+CFLAGS ?= -O2
+WARN = -std=c17 -Wall -Wextra -Wpedantic -Werror
+CURL_CFLAGS = $(shell pkg-config --cflags libcurl)
+CURL_LIBS = $(shell pkg-config --libs libcurl)
+PROGRAMS = github-branch heartbeat-check heartbeat-summary mock-mail mail-filter
+
+.PHONY: all test sanitize clean
+all: $(PROGRAMS)
+github-branch: github-branch.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(CURL_CFLAGS) $< $(LDFLAGS) $(CURL_LIBS) -o $@
+mock-mail: mock-mail.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(CURL_CFLAGS) $< $(LDFLAGS) $(CURL_LIBS) -o $@
+heartbeat-check: heartbeat-check.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< $(LDFLAGS) -o $@
+heartbeat-summary: heartbeat-summary.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< $(LDFLAGS) -o $@
+mail-filter: mail-filter.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< $(LDFLAGS) -o $@
+test: all
+	sh test.sh
+	sh test-summary.sh
+	sh test-github-branch.sh
+	python3 test-mock.py
+	python3 test-filter.py
+sanitize:
+	$(MAKE) clean
+	$(MAKE) test CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"
+	$(MAKE) clean
+clean:
+	rm -f $(PROGRAMS) test-output.tmp summary-output.tmp
