@@ -103,8 +103,16 @@ int main(void){
     while((n=line(buf,&left))>0){
         char *v=trim(buf);if(!*v)continue;
         if(eq(carrier,"amazon"))continue; /* no verified tracking ID in sample */
-        if(eq(v,"Tracking ID")||eq(v,"Tracking ID:")||eq(v,"Tracking Number")||eq(v,"Tracking Number:")){pending=1;continue;}
-        if(!eq(carrier,"usps")&&(eq(v,"From")||eq(v,"From:")||eq(v,"Shipper")||eq(v,"Shipper:"))){pending=2;continue;}
+        char *colon=strchr(v,':'), *value=NULL;
+        if(colon){*colon=0;value=trim(colon+1);}
+        int label=eq(v,"Tracking ID")||eq(v,"Tracking Number")?1:
+            (!eq(carrier,"usps")&&(eq(v,"From")||eq(v,"Shipper"))?2:0);
+        if(label){
+            if(pending)return 2;
+            pending=label;
+            if(!value||!*value)continue;
+            v=value;
+        }else if(colon)*colon=':';
         if(pending==1||(eq(carrier,"ups")&&ups(v))){
             int valid=eq(carrier,"fedex")?digits(v,12):eq(carrier,"usps")?digits(v,22):ups(v);
             if(!valid||!same_or_set(id,sizeof id,v))return 2;
@@ -114,5 +122,5 @@ int main(void){
     if(n<0||pending)return 2;
     /* These are candidate labels, not proof of authenticity or delivery. */
     printf("%s\t%s\t%d\t%s\t%s\t%s\tverification_required\n",carrier,status,partial,sender,id,shipper);
-    return ferror(stdout)?2:0;
+    return (fflush(stdout)==EOF||ferror(stdout))?2:0;
 }
