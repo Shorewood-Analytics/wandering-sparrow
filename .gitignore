@@ -22,3 +22,6 @@ rules.json
 /pool/*.a
 /pool/test-pool
 /pool/test-abi
+/vision/frame-diff
+scope.json
+*.ppm

@@ -33,3 +33,14 @@ q="$tmp/other"; mkdir -p "$q/bin"; printf '%s\n' 'unrelated' > "$q/bin/wsp"
 rc=0; sh install/install.sh "$q" "$c" >/dev/null 2>&1 || rc=$?
 [ "$rc" -ne 0 ] && grep -qx unrelated "$q/bin/wsp"
 echo 'PASS unrelated launcher never overwritten'
+printf '%s' '{"messages":[]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" brief-scope >"$tmp/scope-output" 2>/dev/null && exit 1
+[ ! -s "$tmp/scope-output" ]
+(umask 077; printf '%s\n' '{"sources":[{"sender":"notice@example.invalid","care_subject_prefixes":["Appointment"],"exclude_subject_prefixes":["Sign-in"]}]}' > "$c/wandering-sparrow/scope.json")
+printf '%s' '{"messages":[]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" brief-scope | jq -e '.authorization=="offline_candidates_only"' >/dev/null
+echo 'PASS installed strict scope requires private explicit configuration'
+printf 'P6\n1 1\n255\n\000\000\000' > "$tmp/a.ppm"
+printf 'P6\n1 1\n255\n\000\001\000' > "$tmp/b.ppm"
+"$p/bin/wsp" frame-diff "$tmp/a.ppm" "$tmp/b.ppm" | jq -e '.changed_pixels==1' >/dev/null
+echo 'PASS installed native frame comparison'
+printf '%s' '{"window":{"start":100,"end":200},"expected_ids":[],"messages":[],"date":"Thursday","greeting":"Good morning","signature":["Respectfully,","Assistant"],"records":[]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" brief-preview | jq -e '.authorization=="offline_preview_only" and .brief.action=="noop"' >/dev/null
+echo 'PASS installed manifest-reconciled offline preview'

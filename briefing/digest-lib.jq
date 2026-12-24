@@ -11,7 +11,7 @@ def clean($n): if length>$n then .[0:$n-1]+"…" else . end;
 def action_word: test("(\\b(action required|please reply|please respond|please confirm|deadline|due date|appointment|reschedule|test results|referral|urgent|past due)\\b)";"i");
 def valid:
   (.id|type=="string" and length>=1 and length<=256 and textok(256))
-  and (.epoch|type=="number" and .>=0 and floor==.)
+  and (.epoch|type=="number" and .>=0 and .<=253402300799 and floor==.)
   and (.sender|addr) and (.subject|textok(400)) and (.preview|textok(1000))
   and (.bulk|type=="boolean") and (.important|type=="boolean") and (.direct|type=="boolean")
   and ((.copy_fingerprint==null) or (.copy_fingerprint|type=="string" and test("^[a-f0-9]{64}$")))
