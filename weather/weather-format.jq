@@ -7,10 +7,11 @@ def emoji:
   elif test("cloud|overcast") then "☁️"
   elif test("clear|sunny|fair") then "☀️" else "🌡️" end;
 def celsius:
-  if type=="object" and .unitCode=="wmoUnit:degC" and (.value|type=="number") and .value>=-150 and .value<=100 then .value else null end;
+  if type=="object" and .unitCode=="wmoUnit:degC" and .qualityControl=="V" and (.value|type=="number") and .value>=-150 and .value<=100 then .value else null end;
 def f: (. * 1.8 + 32 | round);
 def text_safe: if type=="string" then (explode|map(select(.>=32 and .!=127))|implode|.[0:100]) else "Conditions unavailable" end;
 .properties as $p
+| select($p.station == ("https://api.weather.gov/stations/"+$station))
 | ($p.timestamp|sub("\\+00:00$";"Z")|fromdateiso8601) as $t
 | select($t <= $now+300 and $t >= $now-7200)
 | ($p.temperature|celsius) as $air

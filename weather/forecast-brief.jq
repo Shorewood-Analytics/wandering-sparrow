@@ -17,5 +17,6 @@ $w[0] as $wx | $a[0] as $aq
 | select(all($wx.hourly.apparent_temperature[];numeric) and all($wx.hourly.weather_code[];numeric))
 | ([range(0;($hours|length)) as $i | {temp:$wx.hourly.apparent_temperature[$i],code:$wx.hourly.weather_code[$i]}]|max_by(.temp)) as $high
 | ([range(0;($hours|length)) as $i | select($hours[$i]>=$now) | $aq.hourly.us_aqi[$i]]) as $future
-| select(($future|length)>0 and all($future[];numeric and .>=0))
-| "\($wx.current.weather_code|e) \($wx.current.apparent_temperature|round)°F now · \($high.code|e) \($high.temp|round)°F high · AQI \($aq.current.us_aqi|round) → \($future|max|round) (model estimates)"
+| select(all($future[];numeric and .>=0))
+| (if ($future|length)>0 then " → \($future|max|round)" else " (no later forecast hour)" end) as $peak
+| "\($wx.current.weather_code|e) \($wx.current.apparent_temperature|round)°F now · \($high.code|e) \($high.temp|round)°F high · AQI \($aq.current.us_aqi|round)\($peak) (model estimates)"

@@ -1,3 +1,33 @@
 # Wandering Sparrow
 
-Small, portable utilities and reproducible synthetic tests. Implementation work is developed in review branches; no live account credentials, private data, scheduled jobs, or production deployment are included.
+Small portable C utilities, with isolated, reproducible synthetic tests. Early experimental code: not deployed, not a complete mail or monitoring application.
+
+| Utility | Purpose | Boundary |
+|---|---|---|
+| `github-branch` | GET a public GitHub branch via libcurl | Read-only; no token, private-repo access or publisher |
+| `heartbeat-check` | Find gaps in descending UTC epoch timestamps | Caller supplies timestamps; no scheduler or database |
+| `heartbeat-summary` | Count words/characters and bound normalized ASCII output | Input **must already be sanitized and allowlisted**; not a redactor |
+| `mock-mail` | Loopback-only TLS IMAP read-only EXAMINE and SMTP transport probe | Only mock addresses and fake credentials; no real mailbox or recipient |
+| `mail-filter` | Candidate classification of normalized carrier messages | FedEx, UPS, USPS, Amazon. Not an authentication or general MIME/HTML parser |
+| [weather](weather/README.md) | Keyless station weather, measured AirNow, per-pollutant local observations and optional personal-use model forecasts | Runtime location only; no persistent DB, live email send or site deployment |
+
+## Build and test
+
+C17 compiler, make, pkg-config, and libcurl development headers. Python 3 and OpenSSL are only needed for synthetic tests. The programs themselves do not require Python. The weather wrappers use curl and jq (both native tools).
+
+On Debian 13:
+```sh
+# Only needed on a development or CI machine missing these packages:
+# apt install build-essential pkg-config libcurl4-openssl-dev curl jq python3 openssl ca-certificates
+make
+make test
+make sanitize
+```
+
+Tests never connect to real mail accounts or ship real messages. GitHub probe argument tests do not make network calls. The loopback mail fixture generates a temporary TLS certificate and deletes it when done. IMAP uses a bounded buffer and publishes the message only after a successful fetch. Output write/flush errors fail the command. A mock read-only EXAMINE and blocked reconnect are tested; actual Gmail read-only behavior remains unqualified.
+
+The classifier accepts decoded `From:` and `Subject:` headers, a blank separator, and optional normalized plain text. The TSV output contains carrier, status, partial flag, carrier email sender, tracking ID (if identified), shipment sender (if identified), and `verification_required`. Exit 0 means candidate, 1 means no match, 2 means invalid or ambiguous. Never treat a candidate as authenticated; genuine ingress verification and safe MIME parsing are separate gates. Do not commit real messages, tracking IDs, private repository data, credentials, logs, or raw tool transcripts.
+
+## Portability and release gates
+
+Targets: existing Debian 13 x86_64 test environment; GitHub CI is configured for Debian 13 containers on x86_64 and arm64. No tested Pi hardware, macOS or Windows deployment yet. No scheduled jobs, automatic merges, releases, or live system changes. Treat CI failures as review items; approve fixes through pull requests.

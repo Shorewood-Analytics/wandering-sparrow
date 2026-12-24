@@ -10,6 +10,6 @@ def code_emoji:
     select(($c.apparent_temperature|ok) and $u.apparent_temperature=="°F" and ($c.weather_code|ok))
     | "\($c.weather_code|code_emoji) Feels like \($c.apparent_temperature|round)°F — MODEL ESTIMATE, not station observation; ECMWF IFS / Open-Meteo; \($c.time|todateiso8601) (https://open-meteo.com/)"
   else
-    select(($c.us_aqi|ok) and $c.us_aqi>=0)
+    select(($c.us_aqi|ok) and $c.us_aqi>=0 and $u.us_aqi=="USAQI")
     | "⚠️ US AQI \($c.us_aqi|round) — MODEL ESTIMATE, not monitor observation; CAMS / Open-Meteo; \($c.time|todateiso8601) (https://open-meteo.com/en/docs/air-quality-api)"
   end

@@ -43,7 +43,7 @@ site_ok=0
 for lag in 1 2; do
   path=$("$dir/airnow-site" path "$now" "$lag") || break
   if get "https://files.airnowtech.org$path" 8388608 "$tmp/site" &&
-     "$dir/airnow-site" "$lat" "$lon" "${SITE_RADIUS_KM:-25}" "$now"; then
+     "$dir/airnow-site" "$lat" "$lon" "${SITE_RADIUS_KM:-25}" "$now" < "$tmp/site"; then
     site_ok=1; break
   fi
 done

@@ -23,7 +23,7 @@ static int read_line(char *out,size_t *budget){
 }
 static size_t split(char *s,char **f,size_t cap){
     size_t n=1;f[0]=s;
-    while((s=strchr(s,'|'))!=NULL){*s++=0;if(n==cap)return 0;f[n++]=s;}
+    while((s=strchr(s,'|'))!=NULL){*s++=0;if(n==cap)return cap+1;f[n++]=s;}
     return n;
 }
 static int safe(const char *s,size_t cap){
@@ -65,14 +65,15 @@ int main(int argc,char **argv){
         int unused; if(strlen(argv[2])!=5||!numeric(argv[2],0,99999,&unused))return 2;
         char result[256]={0};
         while((rc=read_line(line,&budget))>0){
-            size_t n=split(line,f,18);if(n!=5||strcmp(f[2],argv[2]))continue;
+            size_t n=split(line,f,18);if(n<3||strcmp(f[2],argv[2]))continue;
+            if(n!=5)return 2;
             if(found++||!safe(f[0],100)||strlen(f[1])!=2||!safe(f[1],3)||!coord(f[3],90)||!coord(f[4],180))return 2;
             int len=snprintf(result,sizeof result,"%s\t%s\t%s\t%s",f[0],f[1],f[3],f[4]);
             if(len<0||(size_t)len>=sizeof result)return 2;
         }
         if(rc<0)return 2;
         if(!found)return 1;
-        puts(result);return ferror(stdout)?2:0;
+        puts(result);return (fflush(stdout)==EOF||ferror(stdout))?2:0;
     }
     if((argc!=4&&argc!=5)||strcmp(argv[1],"aqi")||!safe(argv[2],100)||!safe(argv[3],3)){
         fputs("usage: airnow-select zip ZIP | aqi AREA STATE [TEST_NOW_EPOCH]\n",stderr);return 2;
@@ -83,7 +84,10 @@ int main(int argc,char **argv){
     struct reading{char pollutant[12];int aqi;} rows[12];
     size_t count=0;time_t latest=(time_t)-1;char date[16]={0},clock[12]={0},zone[12]={0};
     while((rc=read_line(line,&budget))>0){
-        size_t n=split(line,f,18);if(n!=17||strcmp(f[5],"O")||strcmp(f[7],argv[2])||strcmp(f[8],argv[3]))continue;
+        size_t n=split(line,f,18);if(n<8||strcmp(f[5],"O")||strcmp(f[7],argv[2]))continue;
+        if(n<9)return 2;
+        if(strcmp(f[8],argv[3]))continue;
+        if(n!=17)return 2;
         int q;time_t when=stamp(f[1],f[2],f[3]);
         if(when<0||!numeric(f[12],0,500,&q)||strcmp(f[13],category(q))||!safe(f[11],12))return 2;
         if(when>now&&difftime(when,now)>300)return 2;
@@ -99,5 +103,5 @@ int main(int argc,char **argv){
     int max=0;for(size_t i=0;i<count;i++)if(rows[i].aqi>max)max=rows[i].aqi;
     printf("%s AQI %d (%s) — AirNow observed, preliminary; %s %s %s; %s, %s\n",emoji(max),max,category(max),date,clock,zone,argv[2],argv[3]);
     for(size_t i=0;i<count;i++)printf("  %s AQI %d\n",rows[i].pollutant,rows[i].aqi);
-    return ferror(stdout)?2:0;
+    return (fflush(stdout)==EOF||ferror(stdout))?2:0;
 }

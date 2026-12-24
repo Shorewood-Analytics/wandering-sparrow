@@ -108,5 +108,5 @@ int main(int argc,char **argv){
         printf(" — %s [%s], %.1f km, hour beginning %s; preliminary observed AirNow\n",c->site,c->id,c->distance,timestamp);n++;
     }
     if(!n){fputs("No fresh measured pollutants in requested radius\n",stderr);return 1;}
-    return ferror(stdout)?2:0;
+    return (fflush(stdout)==EOF||ferror(stdout))?2:0;
 }

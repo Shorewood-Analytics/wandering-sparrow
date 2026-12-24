@@ -24,19 +24,30 @@ check("Future rejected",args,aq(clock="11:00"),2)
 check("Conflicting values rejected",args,aq()+aq(35),2)
 check("Invalid category rejected",args,aq(100),2)
 check("Unknown time zone rejected",args,aq(zone="ABC"),2)
+check("Malformed matching observation rejected",args,aq()+aq(200,category="Unhealthy").rstrip()+"|extra|extra\n",2)
+check("Malformed matching ZIP rejected",[BIN,"zip","00000"],"A|CO|00000|39|-105\nA|CO|00000|39|-105|extra\n",2)
 check("Oversize line rejected",args,"x"*5000+"\n",2)
 check("NUL rejected",args,aq()+"\x00\n",2)
-wx={"properties":{"timestamp":"2026-12-24T16:00:00+00:00","textDescription":"Snow","temperature":{"unitCode":"wmoUnit:degC","value":-8},"windChill":{"unitCode":"wmoUnit:degC","value":-13.75},"heatIndex":{"unitCode":"wmoUnit:degC","value":None}}}
+wx={"properties":{"station":"https://api.weather.gov/stations/TEST","timestamp":"2026-12-24T16:00:00+00:00","textDescription":"Snow","temperature":{"unitCode":"wmoUnit:degC","qualityControl":"V","value":-8},"windChill":{"unitCode":"wmoUnit:degC","qualityControl":"V","value":-13.75},"heatIndex":{"unitCode":"wmoUnit:degC","qualityControl":"V","value":None}}}
 j=["jq","-er","--arg","station","TEST","--argjson","now",NOW,"-f","weather-format.jq"]
 check("Weather emoji feels-like",j,json.dumps(wx),contains="❄️ Feels like 7°F")
 wx["properties"]["windChill"]["value"]=None
 check("Missing index explicit",j,json.dumps(wx),contains="Feels-like index not reported")
 wx["properties"]["timestamp"]="2026-12-24T11:00:00+00:00"
 check("Weather stale rejected",j,json.dumps(wx),4)
+wx["properties"]["timestamp"]="2026-12-24T16:00:00+00:00"
+wx["properties"]["station"]="https://api.weather.gov/stations/WRONG"
+check("Weather station mismatch rejected",j,json.dumps(wx),4)
+wx["properties"]["station"]="https://api.weather.gov/stations/TEST"
+wx["properties"]["temperature"]["qualityControl"]="X"
+check("Weather QC rejected",j,json.dumps(wx),4)
+wx["properties"]["temperature"]["qualityControl"]="V"
 model={"current":{"time":1798128000,"apparent_temperature":8.2,"weather_code":73},"current_units":{"apparent_temperature":"°F"}}
 check("Weather model explicitly marked",["jq","-er","--arg","kind","weather","--argjson","now",NOW,"-f","model-format.jq"],json.dumps(model),contains="MODEL ESTIMATE, not station observation")
 air={"current":{"time":1798128000,"us_aqi":22},"current_units":{"us_aqi":"USAQI"}}
 check("AQ model explicitly marked",["jq","-er","--arg","kind","air","--argjson","now",NOW,"-f","model-format.jq"],json.dumps(air),contains="MODEL ESTIMATE, not monitor observation")
+air["current_units"]["us_aqi"]="European AQI"
+check("AQ model wrong scale rejected",["jq","-er","--arg","kind","air","--argjson","now",NOW,"-f","model-format.jq"],json.dumps(air),4)
 import csv, io
 SITE=os.environ.get("SITE_BIN","./airnow-site")
 header="AQSID,SiteName,Status,EPARegion,Latitude,Longitude,Elevation,GMTOffset,CountryCode,StateName,ValidDate,ValidTime,DataSource,ReportingArea_PipeDelimited,OZONE_AQI,PM10_AQI,PM25_AQI,NO2_AQI,OZONE_Measured,PM10_Measured,PM25_Measured,NO2_Measured,PM25,PM25_Unit,OZONE,OZONE_Unit,NO2,NO2_Unit,CO,CO_Unit,SO2,SO2_Unit,PM10,PM10_Unit".split(",")
@@ -70,3 +81,55 @@ with tempfile.TemporaryDirectory() as tmp:
     a["hourly"]["us_aqi"][-1]=45
     a["timezone"]="Different/Zone"
     forecast("Mismatched forecast zone rejected",4)
+
+if os.path.exists("/dev/full"):
+    for label, cmd, data in [("AQI output failure",args,aq()),("ZIP output failure",[BIN,"zip","00000"],"A|CO|00000|39|-105\n"),("Site output failure",sargs,table(site("00001","Near","39","-105","3.2")))]:
+        with open("/dev/full","wb") as sink:
+            proc=subprocess.run(cmd,input=data.encode(),stdout=sink,stderr=subprocess.PIPE,timeout=5)
+        assert proc.returncode==2,(label,proc.returncode,proc.stderr)
+        print("PASS",label)
+
+with tempfile.TemporaryDirectory() as tmp:
+    w["current"]["time"]=hours[-1];a["current"]["time"]=hours[-1];a["timezone"]="Etc/UTC"
+    x=Path(tmp)/"wx";y=Path(tmp)/"aq"
+    x.write_text(json.dumps(w));y.write_text(json.dumps(a))
+    check("Final hour still reports current AQI",["jq","-ner","--argjson","now",str(hours[-1]+60),"--arg","tz","Etc/UTC","--slurpfile","w",str(x),"--slurpfile","a",str(y),"-f","forecast-brief.jq"],"",contains="no later forecast hour")
+# Whole wrapper: stub all external calls, including the clock; stdin is deliberately empty.
+with tempfile.TemporaryDirectory() as tmp:
+    d=Path(tmp)
+    fixtures={
+      "point":{"properties":{"observationStations":"https://api.weather.gov/gridpoints/ABC/1,2/stations"}},
+      "stations":{"features":[{"properties":{"stationIdentifier":"TEST"}}]},
+      "obs":wx,
+      "aqi":aq(),
+      "site":table(site("00001","Synthetic PM","39","-105","3.2"))
+    }
+    for key,value in fixtures.items():
+        (d/key).write_text(json.dumps(value) if isinstance(value,dict) else value)
+    (d/"date").write_text("#!/bin/sh\nprintf '%s\\n' "+NOW+"\n")
+    (d/"curl").write_text("""#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift 2;;
+    https://*) url=$1; shift;;
+    *) shift;;
+  esac
+done
+case "$url" in
+  */points/*) key=point;;
+  */gridpoints/*) key=stations;;
+  */observations/latest) key=obs;;
+  */reportingarea.dat) key=aqi;;
+  */HourlyAQObs_*.dat) key=site;;
+  *) exit 1;;
+esac
+cp "$FIXTURE_DIR/$key" "$out"
+""")
+    for f in ("date","curl"): (d/f).chmod(0o700)
+    env=dict(os.environ,PATH=tmp+":"+os.environ["PATH"],FIXTURE_DIR=tmp,WEATHER_TMPDIR=tmp)
+    proc=subprocess.run(["sh","weather.sh","39","-105","Example City","CO"],stdin=subprocess.DEVNULL,capture_output=True,timeout=10,env=env)
+    assert proc.returncode==0,(proc.stdout,proc.stderr)
+    assert b"PM2.5 3.2 UG/M3" in proc.stdout,(proc.stdout,proc.stderr)
+    assert b"AQI 36 (Good)" in proc.stdout
+    print("PASS full wrapper supplies site file without stdin")
