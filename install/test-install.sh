@@ -8,13 +8,15 @@ sh install/install.sh "$p" "$c" >/dev/null
 printf 'PASS installed relocated user-local release\n'
 printf '2800\n2200\n1600\n1000\n' | "$p/bin/wsp" heartbeat-check 720 1800 2800 | grep -q 'OK heartbeats=4 gaps=0'
 echo 'PASS installed C tool runs through launcher'
-printf '{"rules":{"healthcare":[],"priority":[]},"messages":[]}' | "$p/bin/wsp" digest | jq -e '.omitted_bulk_count==0' >/dev/null
+printf '{"messages":[]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" digest | jq -e '.omitted_bulk_count==0' >/dev/null
 echo 'PASS installed digest runs'
 printf '%s\n' '{"healthcare":["@example.invalid"],"priority":[]}' > "$c/wandering-sparrow/rules.json"
 sh install/install.sh "$p" "$c" >/dev/null
 grep -q '@example.invalid' "$c/wandering-sparrow/rules.json"
-[ -L "$p/libexec/wandering-sparrow/previous" ]
+[ -f "$p/libexec/wandering-sparrow/current/previous-release" ]
 echo 'PASS reinstall keeps configuration and previous release'
+printf '%s' '{"messages":[{"id":"1","epoch":1,"sender":"notice@example.invalid","subject":"Notice","preview":"Routine","bulk":true,"direct":false,"important":false}]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" digest | jq -e '.healthcare|length==1' >/dev/null
+echo 'PASS installed digest honors private rules config'
 sh install/install.sh "$p" "$c" >/dev/null
 [ "$(find "$p/libexec/wandering-sparrow/releases" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 2 ]
 echo 'PASS third install preserves only current and previous'
@@ -22,3 +24,8 @@ mkdir "$p/libexec/wandering-sparrow/install.lock"
 rc=0;sh install/install.sh "$p" "$c" >/dev/null 2>&1 || rc=$?
 [ "$rc" -ne 0 ]
 echo 'PASS concurrent install refuses'
+
+q="$tmp/other"; mkdir -p "$q/bin"; printf '%s\n' 'unrelated' > "$q/bin/wsp"
+rc=0; sh install/install.sh "$q" "$c" >/dev/null 2>&1 || rc=$?
+[ "$rc" -ne 0 ] && grep -qx unrelated "$q/bin/wsp"
+echo 'PASS unrelated launcher never overwritten'

@@ -5,7 +5,8 @@ def section: IN("calendar","parcel","healthcare","task","weather");
 def rowok: (.kind|section) and (.text|clean) and (.url==null or (.url|urlok));
 def order: if .=="calendar" then 0 elif .=="parcel" then 1 elif .=="healthcare" then 2 elif .=="task" then 3 else 4 end;
 def htmlrow: if .url==null then (.text|@html) else "<a href=\"\(.url|@html)\">\(.text|@html)</a>" end;
-if (.date|clean|not) or (.greeting|clean|not) or (.signature|type)!="array" or (.signature|length)!=2 or (all(.signature[];clean)|not) or (.records|type)!="array" or (.records|length)>64 or (all(.records[];rowok)|not) then error("invalid normalized brief") else . end
+if length!=1 then error("exactly one briefing envelope required") else .[0] end
+| if (.date|clean|not) or (.greeting|clean|not) or (.signature|type)!="array" or (.signature|length)!=2 or (all(.signature[];clean)|not) or (.records|type)!="array" or (.records|length)>64 or (all(.records[];rowok)|not) then error("invalid normalized brief") else . end
 | if ([.records[]|select(.kind=="task")]|length)>4 then error("must group task bullets before composing") else . end
 | if ([.records[]|select(.kind=="weather")]|length)>1 then error("ambiguous weather records") else . end
 | if (.records|length)==0 then {action:"noop"} else

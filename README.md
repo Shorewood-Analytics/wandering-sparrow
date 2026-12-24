@@ -13,7 +13,7 @@ Small portable C utilities, with isolated, reproducible synthetic tests. Early e
 
 ## Build and test
 
-C17 compiler, make, pkg-config, and libcurl development headers. Python 3 and OpenSSL are only needed for synthetic tests. The programs themselves do not require Python. The weather wrappers use curl and jq (both native tools).
+C17 compiler, make, pkg-config, and libcurl development headers. The C programs require no Python runtime. Python 3 and OpenSSL run synthetic tests; the separate bounded MIME adapter also uses only Python's mature standard library, without a persistent process or installed Python packages. Weather and briefing wrappers use curl and jq (both compiled utilities).
 
 On Debian 13:
 ```sh
@@ -30,7 +30,7 @@ The classifier accepts decoded `From:` and `Subject:` headers, a blank separator
 
 ## Portability and release gates
 
-Targets: existing Debian 13 x86_64 test environment; GitHub CI is configured for Debian 13 containers on x86_64 and arm64. No tested Pi hardware, macOS or Windows deployment yet. No scheduled jobs, automatic merges, releases, or live system changes. Treat CI failures as review items; approve fixes through pull requests.
+Targets: existing Debian 13 x86_64 test environment; GitHub CI is configured for Debian 13 containers on x86_64 and arm64. No tested Pi hardware, macOS or Windows deployment yet. No scheduled jobs, live system changes or production release deployment. Treat CI failures as review items; approve fixes through pull requests.
 
 ### Delivery mail adapter (candidate only)
 
@@ -46,6 +46,6 @@ From a checked-out, reviewed repository version, as your normal user:
 
     sh install/bootstrap.sh
 
-If build prerequisites are missing, the explicit provisioning option is `sh install/bootstrap.sh --with-deps`. It uses existing Debian repositories, does not upgrade the OS, and invokes sudo only for the prerequisite packages. All tests run first. User-local `~/.local/bin/wsp` dispatches small tools, with config in `$XDG_CONFIG_HOME/wandering-sparrow` (default `~/.config/wandering-sparrow`). The release pointer switches to a fully copied version; the previous version is retained. Concurrent installs refuse rather than race. No system services, credential files, live mailbox, cron/timer, calendar changes, or outbound sends are enabled. The local mock transport is not installed as a production tool.
+If build prerequisites are missing, the explicit provisioning option is `sh install/bootstrap.sh --with-deps`. It uses existing Debian repositories, does not upgrade the OS, and invokes sudo only for the prerequisite packages. All tests run first. User-local `~/.local/bin/wsp` dispatches small tools, with config in `$XDG_CONFIG_HOME/wandering-sparrow` (default `~/.config/wandering-sparrow`). One atomic release pointer switches to a fully copied version including a previous-release reference; a marked previous release is retained. Atomic rename is not a guarantee of SD-card durability after power loss; physical interruption survival remains unqualified. Concurrent installs refuse rather than race. No system services, credential files, live mailbox, cron/timer, calendar changes, or outbound sends are enabled. The local mock transport is not installed as a production tool.
 
 For resource investigation run `wsp pi-audit`: read-only memory, load, disk, process RSS and five seconds of vmstat. It reads no command arguments, environment variables, application payloads or remote services and uploads nothing. The Pi itself has not yet been qualified.

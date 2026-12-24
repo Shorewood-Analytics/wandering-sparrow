@@ -1,7 +1,7 @@
 import json,subprocess
 x={"date":"Thu, December 24","greeting":"Good morning, Example","signature":["Respectfully,","Example Assistant"],"records":[{"kind":"weather","text":"☀️ 37°F now · 🌤️ 45°F high · AQI 24 → 45","url":None},{"kind":"calendar","text":"9 AM Team call & review","url":"https://example.invalid/join?a=1&b=2"},{"kind":"healthcare","text":"Clinic notice <read>","url":"https://example.invalid/notice"}]}
 def run(obj,ok=True):
- p=subprocess.run(["jq","-ce","-f","compose.jq"],input=json.dumps(obj).encode(),capture_output=True,timeout=3)
+ p=subprocess.run(["jq","-sce","-f","compose.jq"],input=json.dumps(obj).encode(),capture_output=True,timeout=3)
  assert(p.returncode==0)==ok,(p.returncode,p.stderr,p.stdout)
  return json.loads(p.stdout) if ok else None
 j=run(x)
@@ -15,3 +15,8 @@ run(dict(x,records=[{"kind":"calendar","text":"Open","url":"javascript:alert(1)"
 run(dict(x,records=[{"kind":"healthcare","text":"x "*275+"x","url":None}]),False);print("PASS overlong record refused")
 run(dict(x,records=[{"kind":"task","text":"word "*69+"word","url":None}]),False);print("PASS word limit fails without deleting content")
 run(dict(x,records=[{"kind":"weather","text":"A","url":None},{"kind":"weather","text":"B","url":None}]),False);print("PASS duplicate weather rejected")
+
+for name,raw in [("duplicate envelope",json.dumps(x)+"\n"+json.dumps(x)),("partial success rejected",json.dumps(x)+"\n{}")]:
+ p=subprocess.run(["jq","-sce","-f","compose.jq"],input=raw.encode(),capture_output=True,timeout=3)
+ assert p.returncode!=0 and not p.stdout
+ print("PASS",name)
