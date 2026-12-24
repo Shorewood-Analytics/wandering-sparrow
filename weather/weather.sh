@@ -37,7 +37,7 @@ if get "https://api.weather.gov/points/$lat,$lon" 262144 "$tmp/point"; then
   fi
 fi
 if get https://files.airnowtech.org/airnow/today/reportingarea.dat 8388608 "$tmp/aqi" &&
-   "$dir/airnow-select" aqi "$area" "$state" < "$tmp/aqi"; then air_ok=1;fi
+   "$dir/airnow-select" aqi "$area" "$state" "$now" < "$tmp/aqi"; then air_ok=1;fi
 # No silent substitution of a model estimate for observations.
 site_ok=0
 for lag in 1 2; do

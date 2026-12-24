@@ -17,12 +17,14 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     container: debian:13
+    env:
+      WSP_REQUIRE_PDF_TESTS: "1"
     timeout-minutes: 10
     steps:
       - name: Install development tools in CI only
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential pkg-config libcurl4-openssl-dev curl jq python3 openssl ca-certificates git
+          apt-get install -y --no-install-recommends build-essential pkg-config libcurl4-openssl-dev curl jq python3 openssl ca-certificates git poppler-utils ghostscript
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -33,8 +35,12 @@ jobs:
           pkg-config --modversion libcurl
       - name: Optimized build and synthetic tests
         run: make test
+      - name: C ABI smoke test (C++ client, C library)
+        run: make -C pool abi
       - name: Address and undefined-behavior sanitizers
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1
         run: make sanitize
+      - name: C23 compiler compatibility (C17 remains default)
+        run: make check-c23

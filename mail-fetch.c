@@ -118,6 +118,28 @@ static int date_ok(const char*s){
     int day=(s[0]-'0')*10+s[1]-'0',year=atoi(s+7);
     return m<12&&day>=1&&year>=1970&&year<=2099&&day<=days[m]+(m==1&&year%4==0&&(year%100!=0||year%400==0));
 }
+/* Strict single metadata response. INTERNALDATE is server mailbox metadata,
+ * not the RFC5322 Date header or proof of sender authenticity. */
+static int digits_at(const char*p,size_t n){for(size_t j=0;j<n;j++)if(p[j]<'0'||p[j]>'9')return 0;return 1;}
+static int pair(const char*p){return 10*(p[0]-'0')+(p[1]-'0');}
+static int metadata_parse(const struct buffer*b,uintmax_t expected_uid,intmax_t*out){
+    const char *p=(const char*)b->data;size_t z=b->bytes,i=2;uintmax_t seq,uid;
+    if(z<2||!prefix(p,z,"* ")||!readnum(p,z,&i,UINT32_MAX,&seq)||!seq||
+       !prefix(p+i,z-i," FETCH (UID "))return 0;
+    i+=strlen(" FETCH (UID ");
+    if(!readnum(p,z,&i,UINT32_MAX,&uid)||uid!=expected_uid||!prefix(p+i,z-i," INTERNALDATE \""))return 0;
+    i+=strlen(" INTERNALDATE \"");
+    if(z-i!=30||memcmp(p+i+26,"\")\r\n",4))return 0;
+    char date[12],stamp[27];memcpy(stamp,p+i,26);stamp[26]=0;
+    memcpy(date,stamp,11);date[11]=0;if(date[0]==' ')date[0]='0';
+    if(!date_ok(date)||stamp[11]!=' '||stamp[14]!=':'||stamp[17]!=':'||stamp[20]!=' '||
+       (stamp[21]!='+'&&stamp[21]!='-')||!digits_at(stamp+12,2)||!digits_at(stamp+15,2)||
+       !digits_at(stamp+18,2)||!digits_at(stamp+22,4)||pair(stamp+12)>23||
+       pair(stamp+15)>59||pair(stamp+18)>59||pair(stamp+22)>23||pair(stamp+24)>59)return 0;
+    stamp[0]=date[0];stamp[2]=' ';stamp[6]=' ';
+    time_t received=curl_getdate(stamp,NULL);if(received<0)return 0;
+    *out=(intmax_t)received;return 1;
+}
 static int password_read(char*p){
     char line[128]={0};if(!fgets(line,sizeof line,stdin))return 0;
     char*nl=strchr(line,'\n');size_t n=0;int ok=nl!=NULL;
@@ -136,9 +158,10 @@ int main(int argc,char**argv){
         if(argc==7)arg=argv[6];
     }else if(argc==4||argc==5){user=argv[1];op=argv[2];arg=argv[3];if(!email_ok(user))return 2;
         if(argc==5){if(!number(argv[3],1,UINT32_MAX,&expected_epoch))return 2;arg=argv[4];}
-    }else{fputs("usage: mail-fetch ACCOUNT search DD-Mon-YYYY | ACCOUNT fetch UIDVALIDITY UID < app-password\n",stderr);return 2;}
-    int searching=!strcmp(op,"search");
-    if(searching?(expected_epoch||!date_ok(arg)):strcmp(op,"fetch")||!expected_epoch||!number(arg,1,UINT32_MAX,&uid))return 2;
+    }else{fputs("usage: mail-fetch ACCOUNT search DD-Mon-YYYY | ACCOUNT fetch|metadata|read UIDVALIDITY UID < app-password\n",stderr);return 2;}
+    int searching=!strcmp(op,"search"),metadata=!strcmp(op,"metadata"),combined=!strcmp(op,"read");
+    intmax_t received=0;
+    if(searching?(expected_epoch||!date_ok(arg)):(strcmp(op,"fetch")&&!metadata&&!combined)||!expected_epoch||!number(arg,1,UINT32_MAX,&uid))return 2;
     if(!password_read(password)){erase(password,sizeof password);return 2;}
     if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK){erase(password,sizeof password);return 3;}
     CURL*c=curl_easy_init();struct buffer b={.limit=MAX_MESSAGE};struct mailbox m={0};int rc=3;
@@ -155,10 +178,15 @@ int main(int argc,char**argv){
     SET(CURLOPT_WRITEFUNCTION,receive);SET(CURLOPT_WRITEDATA,&b);
     SET(CURLOPT_CUSTOMREQUEST,"EXAMINE INBOX");SET(CURLOPT_HEADERFUNCTION,header_readonly);SET(CURLOPT_HEADERDATA,&m);
     if(curl_easy_perform(c)!=CURLE_OK||!m.read_only||m.invalid||!m.uidvalidity||(expected_epoch&&m.uidvalidity!=expected_epoch)){fputs("read-only access failed\n",stderr);rc=4;goto done;}
-    b.bytes=0;m.phase=searching?1:2;m.expected_uid=uid;SET(CURLOPT_OPENSOCKETFUNCTION,no_reconnect);
+    b.bytes=0;m.phase=(searching||metadata||combined)?1:2;m.expected_uid=uid;SET(CURLOPT_OPENSOCKETFUNCTION,no_reconnect);
     if(searching){
         b.limit=16384;
         n=snprintf(cmd,sizeof cmd,"UID SEARCH SINCE %s",arg);
+        if(n<0||(size_t)n>=sizeof cmd)goto done;
+        SET(CURLOPT_CUSTOMREQUEST,cmd);
+    }else if(metadata||combined){
+        b.limit=4096;
+        n=snprintf(cmd,sizeof cmd,"UID FETCH %" PRIuMAX " (UID INTERNALDATE)",uid);
         if(n<0||(size_t)n>=sizeof cmd)goto done;
         SET(CURLOPT_CUSTOMREQUEST,cmd);
     }else{
@@ -168,7 +196,21 @@ int main(int argc,char**argv){
     }
     if(curl_easy_perform(c)!=CURLE_OK||m.invalid||!m.tagged_ok){fputs("read-only operation unsuccessful, ambiguous or oversized\n",stderr);rc=4;goto done;}
     if(searching){rc=search_output(&b,m.uidvalidity)?0:4;goto done;}
+    if(metadata||combined){
+        if(!metadata_parse(&b,uid,&received)){fputs("invalid metadata response\n",stderr);rc=4;goto done;}
+        if(metadata){
+            rc=printf("{\"uidvalidity\":%" PRIuMAX ",\"uid\":%" PRIuMAX ",\"received_epoch\":%" PRIdMAX "}\n",m.uidvalidity,uid,received)<0||fflush(stdout)==EOF||ferror(stdout)?4:0;
+            goto done;
+        }
+        /* Preserve the same read-only socket and mailbox generation for the body. */
+        b.bytes=0;b.limit=MAX_MESSAGE;m.phase=2;m.tagged_ok=0;
+        n=snprintf(url,sizeof url,"%s/INBOX/;UID=%" PRIuMAX,host,uid);
+        if(n<0||(size_t)n>=sizeof url)goto done;
+        SET(CURLOPT_URL,url);SET(CURLOPT_CUSTOMREQUEST,NULL);SET(CURLOPT_MAXFILESIZE_LARGE,(curl_off_t)MAX_MESSAGE);
+        if(curl_easy_perform(c)!=CURLE_OK||m.invalid||!m.tagged_ok){fputs("combined body operation failed\n",stderr);rc=4;goto done;}
+    }
     if(!b.bytes||m.fetch_count!=1||!m.closed||b.bytes!=m.declared){fputs("incomplete or mismatched message response\n",stderr);rc=4;goto done;}
+    if(combined&&printf("{\"uidvalidity\":%" PRIuMAX ",\"uid\":%" PRIuMAX ",\"received_epoch\":%" PRIdMAX ",\"bytes\":%zu}\n",m.uidvalidity,uid,received,b.bytes)<0){rc=4;goto done;}
     if(b.bytes&&fwrite(b.data,1,b.bytes,stdout)!=b.bytes){rc=4;goto done;}
     rc=fflush(stdout)==EOF||ferror(stdout)?4:0;
 done:

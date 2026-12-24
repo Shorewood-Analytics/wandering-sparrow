@@ -24,6 +24,8 @@ class TLSFixture(socketserver.TCPServer):
         self.search_response=b"* SEARCH 1 2 3\r\n"
         self.false_readonly=False
         self.returned_uid="1"
+        self.internaldate=b"24-Dec-2026 09:15:00 -0700"
+        self.metadata_duplicate=False
         self.omit_uid=False
         self.change_epoch=False
         self.disconnect_after_examine=False
@@ -79,6 +81,12 @@ class IMAP(Fixture):
                 if not read_only:
                     self.send(tag+b' NO readonly required\r\n')
                 else:self.send(self.server.search_response+tag+b' OK SEARCH completed\r\n')
+            elif action == b'UID' and args.upper()==b'FETCH 1 (UID INTERNALDATE)' and authorized:
+                if not read_only:
+                    self.send(tag+b' NO readonly required\r\n')
+                else:
+                    row=b'* 1 FETCH (UID '+self.server.returned_uid.encode()+b' INTERNALDATE "'+self.server.internaldate+b'")\r\n'
+                    self.send(row+(row if self.server.metadata_duplicate else b'')+tag+b' OK metadata complete\r\n')
             elif action == b'UID' and args.upper().startswith(b'FETCH 1') and authorized:
                 if not read_only and b'BODY.PEEK' not in args.upper(): self.server.seen=True
                 payload=self.server.imap_payload
@@ -161,10 +169,45 @@ def main():
                     print('PASS output flush failure propagated')
                 # Production client is still exercised only against this synthetic TLS server.
                 def run_fetch(op,arg,credential=PASSWORD,epoch='1'):
-                    params=['./mail-fetch','--fixture',str(imap.server_address[1]),str(cert),op]+([epoch] if op=='fetch' else [])+[arg]
+                    params=['./mail-fetch','--fixture',str(imap.server_address[1]),str(cert),op]+([epoch] if op in ('fetch','metadata','read') else [])+[arg]
                     return subprocess.run(params,input=credential+b'\n',capture_output=True,timeout=25)
                 p=run_fetch('search','24-Dec-2026');assert p.returncode==0 and p.stdout==b'UIDVALIDITY 1\n1\n2\n3\n',(p.returncode,p.stdout,p.stderr)
                 print('PASS native IMAP UID SEARCH on read-only TLS connection')
+                import datetime,json
+                expected=int(datetime.datetime(2026,12,24,16,15,tzinfo=datetime.timezone.utc).timestamp())
+                p=run_fetch('metadata','1');assert p.returncode==0 and json.loads(p.stdout)=={"uidvalidity":1,"uid":1,"received_epoch":expected},(p.returncode,p.stdout,p.stderr)
+                print('PASS native IMAP INTERNALDATE converts server offset, not Date header')
+                imap.returned_uid="2";p=run_fetch('metadata','1');assert p.returncode!=0 and not p.stdout
+                imap.returned_uid="1";imap.metadata_duplicate=True;p=run_fetch('metadata','1');assert p.returncode!=0 and not p.stdout
+                imap.metadata_duplicate=False
+                print('PASS wrong or duplicate metadata response rejected')
+                imap.internaldate=b"30-Feb-2026 09:15:00 -0700";p=run_fetch('metadata','1');assert p.returncode!=0 and not p.stdout
+                imap.internaldate=b"24-Dec-2026 09:15:00 -0761";p=run_fetch('metadata','1');assert p.returncode!=0 and not p.stdout
+                imap.internaldate=b"24-Dec-2026 09:15:00 -0700"
+                print('PASS malformed dates and offsets rejected')
+                imap.imap_payload=MAIL
+                before_auth=imap.authenticated
+                p=run_fetch('read','1');line,raw=p.stdout.split(b'\n',1)
+                assert p.returncode==0 and json.loads(line)=={"uidvalidity":1,"uid":1,"received_epoch":expected,"bytes":len(MAIL)} and raw==MAIL and imap.authenticated==before_auth+1,(p.returncode,p.stdout,p.stderr)
+                print('PASS combined metadata/body frame uses one read-only authenticated connection')
+                imap.change_epoch=True
+                p=run_fetch('read','1');assert p.returncode!=0 and not p.stdout
+                imap.change_epoch=False
+                print('PASS combined epoch change fails before metadata or body output')
+                from email.message import EmailMessage
+                delivered=EmailMessage();delivered["From"]="FedEx Delivery Manager <TrackingUpdates@fedex.com>";delivered["Subject"]="Your shipment is out for delivery today 123456789012";delivered["Date"]="Thu, 01 Jan 1970 00:00:00 +0000"
+                delivered.set_content("Scheduled delivery Estimated between 10:13am and 2:13pm Tracking ID 123456789012")
+                imap.imap_payload=delivered.as_bytes()
+                wire=run_fetch('read','1')
+                intake=subprocess.run(['python3','deliveries/intake.py','--mailbox-id','synthetic','--framed'],input=wire.stdout,capture_output=True,timeout=5)
+                assert wire.returncode==0 and intake.returncode==0,(wire.stderr,intake.stderr)
+                obj=json.loads(intake.stdout);assert obj["sender_authentication"]=="not_verified" and obj["message"]["epoch"]==expected
+                parcel=subprocess.run(["jq","-ce","--arg","message_local_date","2026-12-24","-f","deliveries/fedex-candidate.jq"],input=json.dumps(obj["delivery_input"]).encode(),capture_output=True,timeout=5)
+                assert parcel.returncode==0 and json.loads(parcel.stdout)["verification_required"] and json.loads(parcel.stdout)["window"]["start"]=="2026-12-24T10:13:00",parcel.stderr
+                digest=subprocess.run(["jq","-sce","-L","briefing","-f","briefing/digest-rank.jq"],input=json.dumps({"rules":{"healthcare":[],"priority":["@fedex.com"]},"messages":[obj["message"],obj["message"]]}).encode(),capture_output=True,timeout=5)
+                assert digest.returncode==0 and len(json.loads(digest.stdout)["priority"])==1 and json.loads(digest.stdout)["priority"][0]["subject"].startswith("[Unverified]"),digest.stderr
+                imap.imap_payload=MAIL
+                print('PASS native TLS frame to unverified carrier candidate and deduplicated digest')
                 imap.search_response=b'* SEARCH 1 1\r\n'
                 p=run_fetch('search','24-Dec-2026');assert p.returncode!=0 and not p.stdout
                 print('PASS native search duplicate UID fails closed')

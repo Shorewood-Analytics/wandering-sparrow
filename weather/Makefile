@@ -1,6 +1,7 @@
 CC ?= cc
 CFLAGS ?= -O2
-WARN = -std=c17 -Wall -Wextra -Wpedantic -Werror
+CSTD ?= c17
+WARN = -std=$(CSTD) -Wall -Wextra -Wpedantic -Werror
 .PHONY: all test sanitize clean
 all: airnow-select airnow-site
 airnow-select: airnow-select.c
