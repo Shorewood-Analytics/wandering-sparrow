@@ -36,6 +36,7 @@ test: all
 	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries test; fi
 	@if [ -f briefing/Makefile ]; then $(MAKE) -C briefing test; fi
 	@if [ -f heartbeat/test-publish.py ]; then python3 heartbeat/test-publish.py; fi
+	python3 pdf/test-preview.py
 	sh install/test-install.sh
 install: test
 	sh install/install.sh "$(PREFIX)" "$(CONFIG_HOME)"
