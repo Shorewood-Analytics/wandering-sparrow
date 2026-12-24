@@ -5,7 +5,7 @@ Small portable C utilities, with isolated, reproducible synthetic tests. Early e
 | Utility | Purpose | Boundary |
 |---|---|---|
 | `github-branch` | GET a public GitHub branch via libcurl | Read-only; no token, private-repo access or publisher |
-| `heartbeat-check` | Find gaps in descending UTC epoch timestamps | Caller supplies timestamps; no scheduler or database |
+| `heartbeat-check` | Find gaps in descending UTC epoch timestamps | Caller supplies timestamps; validates all ≤4096 rows; no scheduler or database |
 | `heartbeat-summary` | Count words/characters and bound normalized ASCII output | Input **must already be sanitized and allowlisted**; not a redactor |
 | `mock-mail` | Loopback-only TLS IMAP read-only EXAMINE and SMTP transport probe | Only mock addresses and fake credentials; no real mailbox or recipient |
 | `mail-filter` | Candidate classification of normalized carrier messages | FedEx, UPS, USPS, Amazon. Not an authentication or general MIME/HTML parser |
@@ -13,12 +13,12 @@ Small portable C utilities, with isolated, reproducible synthetic tests. Early e
 
 ## Build and test
 
-C17 compiler, make, pkg-config, and libcurl development headers. The C programs require no Python runtime. Python 3 and OpenSSL run synthetic tests; the separate bounded MIME adapter also uses only Python's mature standard library, without a persistent process or installed Python packages. Weather and briefing wrappers use curl and jq (both compiled utilities).
+C17 compiler, make, pkg-config, and libcurl development headers. The C programs require no Python runtime. Python 3 and OpenSSL run synthetic tests; the separate bounded MIME adapter also uses only Python's mature standard library, without a persistent process or installed Python packages. Weather and briefing wrappers use curl and jq (both compiled utilities). The calendar-day briefing ledger requires installed IANA timezone data (tzdata on Debian).
 
 On Debian 13:
 ```sh
 # Only needed on a development or CI machine missing these packages:
-# apt install build-essential pkg-config libcurl4-openssl-dev curl jq python3 openssl ca-certificates
+# apt install build-essential pkg-config libcurl4-openssl-dev curl jq python3 openssl ca-certificates tzdata
 make
 make test
 make sanitize
@@ -57,6 +57,7 @@ For resource investigation run `wsp pi-audit`: read-only memory, load, disk, pro
 `wsp mail-send --send FROM ONE_RECIPIENT SUBJECT JOB_HEX_ID TEXTFILE [HTMLFILE|-] [VERIFIED_JPEG] < CREDENTIAL_FILE` explicitly submits a single-recipient bounded UTF-8 text body (64 KiB), optional trusted generated HTML alternative (64 KiB), and optional caller-verified JPEG (1 MiB) through libcurl MIME with TLS. No raw arbitrary headers, no shell interpolation, no FIFO/symlink file inputs; no automatic sends. SMTP 250 indicates server acceptance only, not recipient delivery. Stable caller job Message-ID supports reconciliation, not exactly-once SMTP. Exit 5 is accepted but receipt output failed; exit 4 means acceptance not confirmed. Do not blindly retry either. Sender/recipient/subject are local process arguments; keep them out of tool audit logs. Source-specific authenticity, address ownership, per-job idempotency/receipt reconciliation and live Gmail credential checks are separate qualification gates. Test mode only targets a synthetic loopback TLS endpoint.
 
 Heartbeat publication is separate: [heartbeat/README.md](heartbeat/README.md). It refuses public repositories and uses bounded counters only, never mail or raw logs.
+Read-only independent snapshot monitor: `wsp heartbeat-monitor` (5/10-minute slots, separate read-only token, bounded GitHub history, no live activation). See heartbeat/README.md.
 
 ### Optional bounded PDF preview
 
@@ -95,3 +96,5 @@ All distinct matched care candidates are retained regardless of bulk/importance,
 `wsp brief-preview` combines the scope filter with strict formatting and checks coverage against a caller-supplied manifest. Its stdin JSON must contain `window: {"start": UTC_EPOCH, "end": UTC_EPOCH}` (half-open, no longer than 24 hours), `expected_ids` (unique identities from an independently obtained listing), `messages` (normalized intake records), `date`, `greeting`, two-line `signature`, and `records` (normalized weather/task rows, or empty array). The private scope config is the same as `brief-scope`. All input messages must be inside the window, every expected identity must be accounted for, and ambiguous configured notices block the entire preview. Exact copies are grouped; distinct notices are represented individually by their unverified subjects, without fetching links or exposing body text. An overlong brief fails rather than removing records. Only weather/task rows may be supplied separately; no caller-injected healthcare, parcel or calendar assertions.
 
 The result wraps the strict formatter in `authorization: offline_preview_only` with explicit deduplicated group and original source-ID coverage counts. The caller-supplied display date is not a verified calendar or freshness assertion. Failed previews emit only fixed, non-sensitive failure categories. It is not an SMTP payload or authorization to send. This validates the supplied manifest, not its completeness against a live provider. No real account, sender trust, parcel verification, calendar, delivery receipt, or scheduler qualification.
+
+`wsp brief-ledger` is an alternative offline input contract for “since yesterday” interpreted as the previous America/Denver calendar day's midnight through a supplied fixed UTC cutoff. It uses the system IANA timezone data (including DST), not rolling 24 hours. Its private `ledger.json` contains `sources` (same as scope) and a fixed `mailboxes` array of opaque, unique local aliases. Input: `end` (UTC epoch), `enumerations` (one row per configured mailbox), normalized `messages`, and the same `date`, `greeting`, `signature`, and `records` as preview. Each enumeration row must contain `mailbox`, `search_since` (ISO date, one calendar day before the window start expressed in UTC; convert to DD-Mon-YYYY for native IMAP SEARCH), integer `search_started_epoch` and `search_completed_epoch` (caller-observed, cutoff <= start <= completion), `complete: true`, `uidvalidity`, independently listed `uids`, and `metadata` (one native metadata record containing `uidvalidity`, `uid`, `received_epoch` for every UID). The UID list must originate from a successful independent read-only search, not decoded messages. The earlier date is a coarse superset because IMAP SINCE ignores time and zone; exact INTERNALDATE determines membership. Any missing mailbox, failed search, changed generation, missing/ambiguous metadata, inconsistent normalized receipt or missing in-window message blocks the entire preview. Total candidate cap 512, including out-of-window candidates; overflow fails closed. This is an offline validator of *supplied* evidence, not a live enumeration orchestrator, provider-completeness proof or permission to send. The original `brief-preview` rolling-window limit remains unchanged.

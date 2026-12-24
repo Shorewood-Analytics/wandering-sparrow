@@ -41,6 +41,7 @@ test: all
 	@if [ -f briefing/Makefile ]; then $(MAKE) -C briefing test; fi
 	$(MAKE) -C vision test
 	@if [ -f heartbeat/test-publish.py ]; then python3 heartbeat/test-publish.py; fi
+	python3 heartbeat/test-monitor.py
 	python3 pdf/test-preview.py
 	sh install/test-install.sh
 install: test
