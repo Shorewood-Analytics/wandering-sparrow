@@ -7,4 +7,5 @@ test:
 	python3 test-scope.py
 	python3 test-preview.py
 	python3 test-ledger.py
+	python3 test-collect.py
 clean:

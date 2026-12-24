@@ -89,6 +89,7 @@ def preview(directory,rules,env,max_seconds=86400):
     # paths require independent qualification. Weather/task rows are supplied.
     if not isinstance(records,list) or len(records)>64 or any(not isinstance(x,dict) or set(x)!={"kind","text","url"} or x["kind"] not in ("weather","task") for x in records):
         raise PreviewRejected("unsupported_preview_section")
+    records=list(records)  # do not mutate caller-owned input on repeated previews
     for row in result["care_candidates"]:
         if row["sender_authentication"]!="not_verified" or not row["subject"].startswith("[Unverified] "):
             raise PreviewRejected("unverified_subject_marker_missing")
@@ -96,18 +97,15 @@ def preview(directory,rules,env,max_seconds=86400):
         records.append({"kind":"healthcare","text":row["subject"],"url":None})
     if len(records)>64:
         raise PreviewRejected("too_many_required_records")
-    body={k:env[k] for k in ("date","greeting","signature","records")}
+    body={k:env[k] for k in ("date","greeting","signature")}
+    body["records"]=records
     try:
         brief=parse(evaluate(directory,"compose.jq",body))
     except ValueError as exc:
         raise PreviewRejected("render_rejected") from exc
     return (json.dumps({"authorization":"offline_preview_only","coverage":{"expected":len(expected),"accounted":len(seen),"care_groups":len(result["care_candidates"]),"excluded_groups":len(result["excluded"]),"care_source_ids":sum(len(r["source_ids"]) for r in result["care_candidates"]),"excluded_source_ids":sum(len(r["source_ids"]) for r in result["excluded"])},"brief":brief},ensure_ascii=False,separators=(",",":"))+"\n").encode()
 
-def ledger_preview(directory,rules,env):
-    """Previous local calendar day through caller cutoff; offline evidence only."""
-    if not isinstance(env,dict) or set(env)!={"end","enumerations","messages","date","greeting","signature","records"}:
-        raise PreviewRejected("ledger_schema")
-    end=env["end"]
+def ledger_window(end):
     # Native IMAP date parser supports years 1970–2099.
     if type(end) is not int or not 172800<=end<4102444800:
         raise PreviewRejected("ledger_cutoff")
@@ -119,14 +117,26 @@ def ledger_preview(directory,rules,env):
     coarse_date=datetime.fromtimestamp(start,timezone.utc).date()-timedelta(days=1)
     if coarse_date.year<1970:
         raise PreviewRejected("ledger_cutoff")
-    coarse=coarse_date.isoformat()
     # A candidate earlier than the search day even under the largest
     # accepted INTERNALDATE offset contradicts the supplied enumeration.
     earliest_candidate=int(datetime(coarse_date.year,coarse_date.month,coarse_date.day,tzinfo=timezone.utc).timestamp())-(23*3600+59*60)
     latest_candidate=4102444800+(23*3600+59*60)-1
+    return start,coarse_date,earliest_candidate,latest_candidate
+
+def mailbox_roster(rules):
     aliases=rules["mailboxes"]
     if not isinstance(aliases,list) or not 1<=len(aliases)<=16 or any(not isinstance(a,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}",a) for a in aliases) or len(set(aliases))!=len(aliases):
         raise PreviewRejected("mailbox_roster")
+    return aliases
+
+def ledger_preview(directory,rules,env):
+    """Previous local calendar day through caller cutoff; offline evidence only."""
+    if not isinstance(env,dict) or set(env)!={"end","enumerations","messages","date","greeting","signature","records"}:
+        raise PreviewRejected("ledger_schema")
+    end=env["end"]
+    start,coarse_date,earliest_candidate,latest_candidate=ledger_window(end)
+    coarse=coarse_date.isoformat()
+    aliases=mailbox_roster(rules)
     rows=env["enumerations"]
     if not isinstance(rows,list) or len(rows)!=len(aliases):
         raise PreviewRejected("mailbox_incomplete")

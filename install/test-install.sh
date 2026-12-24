@@ -51,3 +51,7 @@ rc=0
 "$p/bin/wsp" heartbeat-monitor example repo ops 5 3 "$tmp/nonexistent-token" >"$tmp/monitor-out" 2>/dev/null || rc=$?
 [ "$rc" -eq 2 ] && [ ! -s "$tmp/monitor-out" ]
 echo 'PASS installed heartbeat monitor denies missing credential without network'
+rc=0
+printf '%s\n' '{}' | XDG_CONFIG_HOME="$tmp/absent-collection-config" "$p/bin/wsp" brief-collect >"$tmp/collect-out" 2>/dev/null || rc=$?
+[ "$rc" -eq 2 ] && [ ! -s "$tmp/collect-out" ]
+echo 'PASS installed explicit collector refuses absent private configuration without network'
