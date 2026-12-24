@@ -5,10 +5,13 @@ CURL_CFLAGS = $(shell pkg-config --cflags libcurl)
 CURL_LIBS = $(shell pkg-config --libs libcurl)
 PROGRAMS = github-branch heartbeat-check heartbeat-summary mock-mail mail-filter
 
-.PHONY: all test sanitize clean
+.PHONY: all test sanitize clean install
+PREFIX ?= $(HOME)/.local
+CONFIG_HOME ?= $(HOME)/.config
 all: $(PROGRAMS)
 	@if [ -f weather/Makefile ]; then $(MAKE) -C weather all; fi
 	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries all; fi
+	@if [ -f briefing/Makefile ]; then $(MAKE) -C briefing all; fi
 github-branch: github-branch.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(CURL_CFLAGS) $< $(LDFLAGS) $(CURL_LIBS) -o $@
 mock-mail: mock-mail.c
@@ -27,6 +30,10 @@ test: all
 	python3 test-filter.py
 	@if [ -f weather/Makefile ]; then $(MAKE) -C weather test; fi
 	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries test; fi
+	@if [ -f briefing/Makefile ]; then $(MAKE) -C briefing test; fi
+	sh install/test-install.sh
+install: test
+	sh install/install.sh "$(PREFIX)" "$(CONFIG_HOME)"
 sanitize:
 	$(MAKE) clean
 	$(MAKE) test CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"
@@ -35,3 +42,4 @@ clean:
 	rm -f $(PROGRAMS) test-output.tmp summary-output.tmp
 	@if [ -f weather/Makefile ]; then $(MAKE) -C weather clean; fi
 	@if [ -f deliveries/Makefile ]; then $(MAKE) -C deliveries clean; fi
+	@if [ -f briefing/Makefile ]; then $(MAKE) -C briefing clean; fi

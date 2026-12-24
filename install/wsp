@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stable loader; version-specific command routing lives in the active release.
+set -eu
+dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+exec "$dir/../libexec/wandering-sparrow/current/dispatch" "$@"
