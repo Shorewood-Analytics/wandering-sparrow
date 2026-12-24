@@ -31,3 +31,21 @@ The classifier accepts decoded `From:` and `Subject:` headers, a blank separator
 ## Portability and release gates
 
 Targets: existing Debian 13 x86_64 test environment; GitHub CI is configured for Debian 13 containers on x86_64 and arm64. No tested Pi hardware, macOS or Windows deployment yet. No scheduled jobs, automatic merges, releases, or live system changes. Treat CI failures as review items; approve fixes through pull requests.
+
+### Delivery mail adapter (candidate only)
+
+The bounded MIME/HTML normalizer and FedEx candidate extraction are in [deliveries/](deliveries/README.md). They use existing standard-library MIME/HTML handling and jq, without AI, an account password, a database, or remote image loads. No calendar integration or mail send is enabled.
+
+### Deterministic brief and recent-mail digest
+
+`jq` rules prioritize exact healthcare/priority senders, group routine bulk notices, dedupe, and explicitly truncate long excerpts; no AI decides what is important. The 75-word/550-codepoint morning formatter preserves checked sections, escapes HTML and fails rather than silently dropping qualifying records. Both require normalized, verified upstream input. No real account data or live outbound sends.
+
+### Native Debian / Raspberry Pi install (no container)
+
+From a checked-out, reviewed repository version, as your normal user:
+
+    sh install/bootstrap.sh
+
+If build prerequisites are missing, the explicit provisioning option is `sh install/bootstrap.sh --with-deps`. It uses existing Debian repositories, does not upgrade the OS, and invokes sudo only for the prerequisite packages. All tests run first. User-local `~/.local/bin/wsp` dispatches small tools, with config in `$XDG_CONFIG_HOME/wandering-sparrow` (default `~/.config/wandering-sparrow`). The release pointer switches to a fully copied version; the previous version is retained. Concurrent installs refuse rather than race. No system services, credential files, live mailbox, cron/timer, calendar changes, or outbound sends are enabled. The local mock transport is not installed as a production tool.
+
+For resource investigation run `wsp pi-audit`: read-only memory, load, disk, process RSS and five seconds of vmstat. It reads no command arguments, environment variables, application payloads or remote services and uploads nothing. The Pi itself has not yet been qualified.

@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+base="$dir/../libexec/wandering-sparrow/current"
+case "${1:-}" in
+  github-branch|heartbeat-check|heartbeat-summary|mail-filter)
+    cmd=$1; shift; exec "$base/$cmd" "$@";;
+  weather) shift; exec sh "$base/weather/weather.sh" "$@";;
+  forecast) shift; exec sh "$base/weather/forecast-brief.sh" "$@";;
+  normalize-mail) shift; [ "$#" -eq 0 ] || exit 2; exec python3 "$base/deliveries/normalize-mail.py";;
+  fedex) shift; [ "$#" -eq 1 ] || exit 2; exec jq -ce --arg message_local_date "$1" -f "$base/deliveries/fedex-candidate.jq";;
+  digest) shift; [ "$#" -eq 0 ] || exit 2; exec jq -ce -f "$base/briefing/digest-rank.jq";;
+  brief) shift; [ "$#" -eq 0 ] || exit 2; exec jq -ce -f "$base/briefing/compose.jq";;
+  pi-audit) shift; exec sh "$base/pi-audit.sh" "$@";;
+  *) echo "usage: wsp {github-branch|heartbeat-check|heartbeat-summary|mail-filter|weather|forecast|normalize-mail|fedex|digest|brief|pi-audit}" >&2; exit 2;;
+esac
