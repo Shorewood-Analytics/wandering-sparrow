@@ -1,0 +1,9 @@
+# Heartbeat publication (isolated candidate)
+
+No local database, Git clone, gh CLI, daemon, or raw shell/tool transcript. Each call accepts fixed, allowlisted status and numeric counts only. Existing heartbeat-summary can bound pre-sanitized text separately; this publisher intentionally does not transmit arbitrary text. Never expose secrets, real mail or raw logs to GitHub. Use a distinct **private** ops repository, pre-existing branch and fine-grained Contents-write token restricted to that repository, supplied as a 0400/0600 file. GitHub private visibility is checked at each invocation, but cannot prevent someone changing repository visibility later; even status counters must be non-sensitive. No public repo is a valid destination.
+
+    wsp heartbeat-publish OWNER PRIVATE_REPO ops 5 /path/to/token OK 4 0
+
+Token goes through curl's stdin config, not process arguments. Default TLS verification remains enabled; no redirect. One successful Contents API commit per UTC 5- or 10-minute slot; same-slot duplicate no-op, conflict/stale status rejected, exact existing file SHA conditions the PUT, receipt SHA required, no blind retry after ambiguous failure. File is a small fixed JSON object. No local spool or raw logs. Temp directory prefers /dev/shm and is cleaned on normal termination. External supervisor and independent capture are still required: the dispatcher cannot attest to its own completeness. A future independent hosted monitor should account for GitHub Actions delay and private runner minute quota; it must not be on the failing Pi.
+
+Only synthetic mock API testing is implemented. Do not activate a timer, create credentials, or use a live repo until qualification. Actual service and token setup are separate private steps. GitHub Contents API: https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents

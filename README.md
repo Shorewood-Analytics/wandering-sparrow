@@ -13,7 +13,7 @@ Small portable C utilities, with isolated, reproducible synthetic tests. Early e
 
 ## Build and test
 
-C17 compiler, make, pkg-config, and libcurl development headers. Python 3 and OpenSSL are only needed for synthetic tests. The programs themselves do not require Python. The weather wrappers use curl and jq (both native tools).
+C17 compiler, make, pkg-config, and libcurl development headers. The C programs require no Python runtime. Python 3 and OpenSSL run synthetic tests; the separate bounded MIME adapter also uses only Python's mature standard library, without a persistent process or installed Python packages. Weather and briefing wrappers use curl and jq (both compiled utilities).
 
 On Debian 13:
 ```sh
@@ -30,8 +30,30 @@ The classifier accepts decoded `From:` and `Subject:` headers, a blank separator
 
 ## Portability and release gates
 
-Targets: existing Debian 13 x86_64 test environment; GitHub CI is configured for Debian 13 containers on x86_64 and arm64. No tested Pi hardware, macOS or Windows deployment yet. No scheduled jobs, automatic merges, releases, or live system changes. Treat CI failures as review items; approve fixes through pull requests.
+Targets: existing Debian 13 x86_64 test environment; GitHub CI is configured for Debian 13 containers on x86_64 and arm64. No tested Pi hardware, macOS or Windows deployment yet. No scheduled jobs, live system changes or production release deployment. Treat CI failures as review items; approve fixes through pull requests.
 
 ### Delivery mail adapter (candidate only)
 
 The bounded MIME/HTML normalizer and FedEx candidate extraction are in [deliveries/](deliveries/README.md). They use existing standard-library MIME/HTML handling and jq, without AI, an account password, a database, or remote image loads. No calendar integration or mail send is enabled.
+
+### Deterministic brief and recent-mail digest
+
+`jq` rules prioritize exact healthcare/priority senders, group routine bulk notices, dedupe, and explicitly truncate long excerpts; no AI decides what is important. The 75-word/550-codepoint morning formatter preserves checked sections, escapes HTML and fails rather than silently dropping qualifying records. Both require normalized, verified upstream input. No real account data or live outbound sends.
+
+### Native Debian / Raspberry Pi install (no container)
+
+From a checked-out, reviewed repository version, as your normal user:
+
+    sh install/bootstrap.sh
+
+If build prerequisites are missing, the explicit provisioning option is `sh install/bootstrap.sh --with-deps`. It uses existing Debian repositories, does not upgrade the OS, and invokes sudo only for the prerequisite packages. All tests run first. User-local `~/.local/bin/wsp` dispatches small tools, with config in `$XDG_CONFIG_HOME/wandering-sparrow` (default `~/.config/wandering-sparrow`). One atomic release pointer switches to a fully copied version including a previous-release reference; a marked previous release is retained. Atomic rename is not a guarantee of SD-card durability after power loss; physical interruption survival remains unqualified. Concurrent installs refuse rather than race. No system services, credential files, live mailbox, cron/timer, calendar changes, or outbound sends are enabled automatically. The local mock transport is not installed as a production tool.
+
+For resource investigation run `wsp pi-audit`: read-only memory, load, disk, process RSS and five seconds of vmstat. It reads no command arguments, environment variables, application payloads or remote services and uploads nothing. The Pi itself has not yet been qualified.
+
+### Native Gmail transport (explicit operations only)
+
+`wsp mail-fetch ACCOUNT search 24-Dec-2026 < CREDENTIAL_FILE` returns bounded UIDs and UIDVALIDITY. `wsp mail-fetch ACCOUNT fetch UIDVALIDITY UID < CREDENTIAL_FILE` retrieves up to 2 MiB into memory; no partial output on a failed network fetch, never mutates unread state, refuses changed UIDVALIDITY or reconnect after read-only EXAMINE. Caller checks process exit and message authenticity; native real Gmail behavior has not been qualified. Do not store mail on SD card unnecessarily, publish it, or confuse the mock fixture with live operation.
+
+`wsp mail-send --send FROM ONE_RECIPIENT SUBJECT BODYFILE [VERIFIED_JPEG] < CREDENTIAL_FILE` explicitly submits a single-recipient bounded UTF-8 text body (64 KiB) and optional caller-verified JPEG (1 MiB) through libcurl MIME with TLS. No raw arbitrary headers, no shell interpolation, no FIFO/symlink file inputs; no automatic sends. SMTP 250 indicates server acceptance only, not recipient delivery. Do not blindly retry uncertain sends. Source-specific authenticity, address ownership, per-job idempotency/receipt reconciliation and live Gmail credential checks are separate qualification gates. Test mode only targets a synthetic loopback TLS endpoint.
+
+Heartbeat publication is separate: [heartbeat/README.md](heartbeat/README.md). It refuses public repositories and uses bounded counters only, never mail or raw logs.
