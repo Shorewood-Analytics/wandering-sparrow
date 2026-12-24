@@ -14,6 +14,6 @@ if [ "${1:-}" = --with-deps ]; then
         echo 'Run as your normal user, not root. Installer invokes sudo only for dependencies.' >&2; exit 2
     fi
     sudo apt-get update
-    sudo apt-get install -y --no-install-recommends build-essential pkg-config libcurl4-openssl-dev curl jq python3 openssl ca-certificates
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential pkg-config libcurl4-openssl-dev curl jq python3 openssl ca-certificates tzdata
 fi
 make install PREFIX="${PREFIX:-$HOME/.local}" CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
