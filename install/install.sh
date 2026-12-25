@@ -1,76 +1,102 @@
 #!/bin/sh
 # Native Debian/Linux install after test. Never sudo, connect to a network, or start a service.
 set -eu
-usage(){ echo "usage: install.sh ABSOLUTE_PREFIX ABSOLUTE_CONFIG_HOME | --rollback ABSOLUTE_PREFIX releases/release.XXXXXX" >&2; exit 2; }
-rollback=0
-if [ "${1:-}" = --rollback ]; then
+usage(){ echo "usage: install.sh ABSOLUTE_PREFIX ABSOLUTE_CONFIG_HOME | --repair-launcher ABSOLUTE_PREFIX | --rollback ABSOLUTE_PREFIX releases/release.XXXXXX" >&2; exit 2; }
+case "${1:-}" in
+--rollback)
     [ "$#" -eq 3 ] || usage
-    rollback=1; prefix=$2; target=$3
-else
+    mode=rollback; prefix=$2; target=$3 ;;
+--repair-launcher)
     [ "$#" -eq 2 ] || usage
-    prefix=$1; config=$2
+    mode=repair; prefix=$2 ;;
+*)
+    [ "$#" -eq 2 ] || usage
+    mode=install; prefix=$1; config=$2
     case "$config" in /*) ;; *) exit 2;; esac
-    [ "$config" != / ] || exit 2
-fi
+    [ "$config" != / ] || exit 2 ;;
+esac
 case "$prefix" in /*) ;; *) exit 2;; esac
 [ "$prefix" != / ] || exit 2
-required='mv ln cmp readlink mkdir rm cat'
-[ "$rollback" -eq 1 ] || required="$required install mktemp jq python3 curl chmod basename"
+required='mv cmp readlink mkdir rm cat'
+case "$mode" in
+    rollback) required="$required ln" ;;
+    repair) required="$required install mktemp" ;;
+    install) required="$required ln install mktemp jq python3 curl chmod basename" ;;
+esac
 for c in $required; do command -v "$c" >/dev/null || { echo "Missing required tool: $c" >&2; exit 2; }; done
 root="$prefix/libexec/wandering-sparrow"
-if [ "$rollback" -eq 1 ]; then
-    [ -d "$root/releases" ] && [ ! -L "$root/releases" ] || exit 2
-else
+wsp="$prefix/bin/wsp"
+if [ -L "$prefix/bin" ] || [ -L "$root/releases" ]; then
+    echo "Unexpected symlink for bin or releases directory; refusing" >&2
+    exit 2
+fi
+if [ "$mode" = install ] && [ ! -L "$root/current" ]; then
     install -d -m 755 "$prefix/bin" "$root/releases"
+elif [ ! -d "$root/releases" ] || [ ! -d "$prefix/bin" ]; then
+    echo "Missing installation directories; refusing" >&2
+    exit 2
 fi
 lock="$root/install.lock"
 mkdir "$lock" || { echo "Another installation holds the lock (inspect before removing)" >&2; exit 2; }
 stage=''; bin_tmp=''
 cleanup(){
-    if [ -n "$stage" ]; then
-        pointed=$(readlink "$root/current" 2>/dev/null || true)
-        if [ "$pointed" != "releases/$(basename "$stage")" ]; then rm -rf -- "$stage"; fi
+    # The pointer rename may have succeeded even if mv reported failure.
+    if [ -n "$stage" ] && ! [ "$root/current" -ef "$stage" ]; then
+        rm -rf -- "$stage"
     fi
     if [ -n "$bin_tmp" ]; then rm -f -- "$bin_tmp"; fi
     rm -rf -- "$lock"
 }
 trap cleanup EXIT
 trap 'exit 2' HUP INT TERM
+regular_file(){ [ -f "$1" ] && [ ! -L "$1" ]; }
+executable(){ regular_file "$1" && [ -x "$1" ]; }
 valid_release(){
     case "$1" in releases/release.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ;; *) return 1;; esac
     [ -d "$root/$1" ] && [ ! -L "$root/$1" ] &&
-      [ -f "$root/$1/.wsp-release-v1" ] && [ ! -L "$root/$1/.wsp-release-v1" ] &&
+      regular_file "$root/$1/.wsp-release-v1" &&
       [ "$(cat "$root/$1/.wsp-release-v1")" = "wandering-sparrow-release-v1" ]
+}
+case "$0" in */*) loader=${0%/*}/wsp ;; *) loader=./wsp ;; esac
+compatible_launcher(){
+    regular_file "$1" || return 1
+    [ "$mode" = rollback ] || { regular_file "$loader" && cmp -s "$loader" "$1"; }
 }
 old=''; old_previous=''
 if [ -L "$root/current" ]; then
     old=$(readlink "$root/current")
-    valid_release "$old" || { echo "Unknown current release; refusing" >&2; exit 2; }
+    if ! valid_release "$old" || ! [ "$root/current" -ef "$root/$old" ]; then
+        echo "Unknown current release; refusing" >&2; exit 2
+    fi
     if [ -e "$root/$old/previous-release" ] || [ -L "$root/$old/previous-release" ]; then
-        [ -f "$root/$old/previous-release" ] && [ ! -L "$root/$old/previous-release" ] || exit 2
+        regular_file "$root/$old/previous-release" || exit 2
         old_previous=$(cat "$root/$old/previous-release")
-        [ "$old_previous" != "$old" ] && valid_release "$old_previous" || { echo "Unknown previous release; refusing" >&2; exit 2; }
+        if [ "$old_previous" = "$old" ] || ! valid_release "$old_previous"; then
+            echo "Unknown previous release; refusing" >&2; exit 2
+        fi
     fi
 elif [ -e "$root/current" ]; then echo "Unexpected current path" >&2; exit 2; fi
-if [ -e "$prefix/bin/wsp" ] || [ -L "$prefix/bin/wsp" ]; then
-    [ -f "$prefix/bin/wsp" ] && [ ! -L "$prefix/bin/wsp" ] && [ -n "$old" ] &&
-      [ -f "$root/$old/launcher" ] && [ ! -L "$root/$old/launcher" ] &&
-      cmp -s "$prefix/bin/wsp" "$root/$old/launcher" &&
-      { [ "$rollback" -eq 1 ] || cmp -s install/wsp "$root/$old/launcher"; } ||
-      { echo "Unknown or incompatible existing wsp launcher; refusing" >&2; exit 2; }
+# Even when bin/wsp is absent, only recover a loader matching this checkout.
+if [ -n "$old" ] && ! compatible_launcher "$root/$old/launcher"; then
+    echo "Unknown or incompatible release launcher; refusing" >&2; exit 2
 fi
-if [ "$rollback" -eq 1 ]; then
+present=0
+if [ -e "$wsp" ] || [ -L "$wsp" ]; then
+    if [ -z "$old" ] || ! executable "$wsp" || ! cmp -s "$wsp" "$root/$old/launcher"; then
+        echo "Unknown or incompatible existing wsp launcher; refusing" >&2; exit 2
+    fi
+    present=1
+fi
+if [ "$mode" = rollback ]; then
     # Reuse the two existing releases; only small metadata and one link
     # change. Explicitly quiesce callers before switching or pruning.
-    [ -n "$old" ] && [ -f "$prefix/bin/wsp" ] && [ -x "$prefix/bin/wsp" ] &&
-      valid_release "$target" && { [ "$target" = "$old" ] || [ "$target" = "$old_previous" ]; } &&
-      [ -f "$root/$target/launcher" ] && [ ! -L "$root/$target/launcher" ] &&
-      cmp -s "$prefix/bin/wsp" "$root/$target/launcher" &&
-      [ -f "$root/$target/dispatch" ] && [ -x "$root/$target/dispatch" ] &&
-      [ ! -L "$root/$target/dispatch" ] &&
-      [ ! -L "$root/$target/previous-release" ] &&
-      { [ ! -e "$root/$target/previous-release" ] || [ -f "$root/$target/previous-release" ]; } ||
-      { echo "No compatible rollback target; refusing" >&2; exit 2; }
+    if [ "$present" -ne 1 ] || ! valid_release "$target" ||
+       { [ "$target" != "$old" ] && [ "$target" != "$old_previous" ]; } ||
+       ! regular_file "$root/$target/launcher" || ! cmp -s "$wsp" "$root/$target/launcher" ||
+       ! executable "$root/$target/dispatch" || [ -L "$root/$target/previous-release" ] ||
+       { [ -e "$root/$target/previous-release" ] && [ ! -f "$root/$target/previous-release" ]; }; then
+        echo "No compatible rollback target; refusing" >&2; exit 2
+    fi
     if [ "$target" = "$old" ]; then
         echo 'Requested release is already active; no change.'
         exit 0
@@ -84,6 +110,35 @@ if [ "$rollback" -eq 1 ]; then
     mv -fT "$lock/previous-release" "$root/$target/previous-release"
     mv -Tf "$lock/current" "$root/current"
     echo 'Switched to previous installed release; no configuration or services changed.'
+    exit 0
+fi
+stage_launcher(){
+    bin_tmp=$(mktemp "$prefix/bin/.wsp.XXXXXX")
+    install -m 755 "$1" "$bin_tmp"
+}
+publish_launcher(){
+    # Some versions of mv -n succeed even when they skipped a late conflict.
+    if mv -nT -- "$bin_tmp" "$wsp" && [ ! -e "$bin_tmp" ] && executable "$wsp"; then
+        bin_tmp=''
+    else
+        rc=$?
+        echo "Launcher publication failed. Inspect bin/wsp, then run sh install/install.sh --repair-launcher with the same prefix." >&2
+        exit "$rc"
+    fi
+}
+# A failed first publication can leave a committed release without a command.
+# Finish that install under the same lock, without inventing a predecessor.
+if [ "$mode" = repair ] || { [ -n "$old" ] && [ "$present" -eq 0 ]; }; then
+    if [ -z "$old" ] || [ ! -x "$root/$old/launcher" ] || ! executable "$root/$old/dispatch"; then
+        echo "No usable current release for launcher repair; refusing" >&2; exit 2
+    fi
+    if [ "$present" -eq 1 ]; then
+        echo 'Launcher is already installed; no change.'
+        exit 0
+    fi
+    stage_launcher "$root/$old/launcher"
+    publish_launcher
+    printf 'Restored %s for %s. No upgrade or configuration changes made.\n' "$wsp" "$old"
     exit 0
 fi
 stage=$(mktemp -d "$root/releases/release.XXXXXX")
@@ -101,7 +156,8 @@ install -m 755 heartbeat/publish.sh "$stage/heartbeat/publish.sh"
 install -m 644 heartbeat/monitor.py "$stage/heartbeat/monitor.py"
 install -m 755 install/pi-audit.sh "$stage/pi-audit.sh"
 install -m 755 install/dispatch "$stage/dispatch"
-install -m 755 install/wsp "$stage/launcher"
+regular_file "$loader" || exit 2
+install -m 755 "$loader" "$stage/launcher"
 printf '%s\n' wandering-sparrow-release-v1 > "$stage/.wsp-release-v1"
 [ -z "$old" ] || printf '%s\n' "$old" > "$stage/previous-release"
 # Private config is never overwritten. User-local path; no credential contents.
@@ -109,18 +165,16 @@ printf '%s\n' wandering-sparrow-release-v1 > "$stage/.wsp-release-v1"
   (set -C; printf '%s\n' '{"healthcare":[],"priority":[]}' > "$config/wandering-sparrow/rules.json")
 fi)
 # New first-install launcher staged, old compatible loader never overwritten.
-if [ ! -e "$prefix/bin/wsp" ]; then
-    bin_tmp=$(mktemp "$prefix/bin/.wsp.XXXXXX")
-    install -m 755 install/wsp "$bin_tmp"
-fi
+if [ "$present" -eq 0 ]; then stage_launcher "$stage/launcher"; fi
 ln -s "releases/$(basename "$stage")" "$lock/current"
 # One pointer commit publishes both release and its rollback reference.
 # Atomic visibility, NOT qualified against abrupt physical power loss.
 mv -Tf "$lock/current" "$root/current"
-if [ -n "$bin_tmp" ]; then mv -fT -- "$bin_tmp" "$prefix/bin/wsp"; bin_tmp=''; fi
+stage=''
+if [ -n "$bin_tmp" ]; then publish_launcher; fi
 # Prune only a marked, validated, previously referenced generated release.
 if [ -n "$old_previous" ] && [ "$old_previous" != "$old" ] && valid_release "$old_previous"; then
-    rm -rf -- "$root/$old_previous"
+    rm -rf -- "${root:?}/${old_previous:?}"
 fi
 printf 'Installed %s/bin/wsp; private rules: %s/wandering-sparrow/rules.json\n' "$prefix" "$config"
 echo 'No jobs enabled. No mailbox credentials or live send operations configured.'
