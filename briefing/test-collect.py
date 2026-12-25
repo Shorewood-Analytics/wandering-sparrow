@@ -1,6 +1,8 @@
 """Loopback TLS only; no account access or sends."""
 import importlib.util
 import json
+import contextlib
+import io
 import os
 import pathlib
 import ssl
@@ -17,6 +19,7 @@ def load(name,path):
     m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
 c=load("collect",here/"collect.py")
 mock=load("mock",here.parent/"test-mock.py")
+bm=load("brief_message",here/"brief-message.py")
 cutoff=int(datetime(2026,12,24,18,tzinfo=ZoneInfo("America/Denver")).timestamp())
 rules={"sources":[{"sender":"notice@clinic.example.invalid","care_subject_prefixes":["Appointment"],"exclude_subject_prefixes":["Sign-in"]}],"mailboxes":["one","two"]}
 req=dict(end=cutoff,date="Thursday",greeting="Good evening",signature=["Respectfully,","Assistant"],records=[])
@@ -44,6 +47,27 @@ with tempfile.TemporaryDirectory() as tmp:
             assert z["brief"]["plain"].count("[Unverified] Appointment tomorrow")==1 and "Private synthetic" not in z["brief"]["plain"]
             assert calls[:2]==[("one","search"),("two","search")] and calls[-2:]==calls[:2] and ("two","read") not in calls and not one.seen and not two.seen
             print("PASS real native loopback TLS search and receipt to reconciled brief, no outside-window body fetch")
+            from email import policy
+            from email.parser import BytesParser
+            artifact=bm.render(z,"mock@example.invalid","receiver@example.invalid","Evening briefing")
+            parsed=BytesParser(policy=policy.default).parsebytes(artifact)
+            assert parsed["X-WSP-Preview"]=="offline-only" and "Appointment tomorrow" in parsed.get_body(preferencelist=("plain",)).get_content() and "Private synthetic text" not in parsed.get_body(preferencelist=("plain",)).get_content()
+            print("PASS native loopback collection result renders a private MIME artifact in-process")
+            # Exercise the actual output adapter against the same native TLS
+            # result; capture bytes without adding any transport or file path.
+            args=["--preview-message","mock@example.invalid","receiver@example.invalid","Evening briefing"]
+            scope,writer,fields=c.output_options(args)
+            assert not scope
+            out=[]
+            writer.write_output=out.append
+            assert c.emit_result(z,writer,fields)==0 and out==[artifact]
+            assert c.output_options(["--all-mail",*args])[0]
+            assert c.output_options([])==(False,None,None) and c.output_options(["--all-mail"])==(True,None,None)
+            for bad in (["--send"],args[:-1],[*args,"--all-mail"],["--all-mail","--all-mail"],[args[0],args[1],"bad",args[3]],[*args[:3],"=?UTF-8?Q?bad?="]):
+                try:c.output_options(bad)
+                except ValueError:pass
+                else:raise AssertionError("bad preview arguments accepted")
+            print("PASS explicit preview output and flag order preserve default JSON and reject malformed options")
             cache=dict(captured)
             def replay(a,o,*args): return cache[(a,o,*args)]
             def reject(fetcher, request=req):
@@ -98,11 +122,18 @@ with tempfile.TemporaryDirectory() as tmp:
                 return b"UIDVALIDITY 1\n"
             z=c.collect(rules,req,empty,lambda:cutoff+1)
             assert z["brief"]=={"action":"noop"} and z["collection"]["candidate_uids"]==0
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert c.emit_result(z,writer,fields)==3 and out==[artifact]
             print("PASS independently empty and rechecked mailboxes are explicit no-op")
             one.imap_payload=raw.replace(b"Content-Type: text/plain",b"Content-Type: multipart/mixed; boundary=missing")
             z=c.collect(rules,req,fetch,lambda:cutoff+1)
             assert z["collection"]["body_unavailable"]==1 and z["coverage"]["care_groups"]==1 and "[Unverified] Appointment tomorrow" in z["brief"]["plain"]
+            try:c.emit_result(z,writer,fields)
+            except ValueError:pass
+            else:raise AssertionError("unavailable body accepted by artifact path")
+            assert out==[artifact]
             one.imap_payload=raw
+            print("PASS unavailable-body metadata blocks direct MIME output")
             print("PASS malformed body retains valid unverified notice and explicit unavailable-body count")
             two.internaldate=one.internaldate;two.imap_payload=raw.replace(b"Private synthetic",b"Distinct synthetic")
             z=c.collect(rules,req,fetch,lambda:cutoff+1)
@@ -147,6 +178,11 @@ with tempfile.TemporaryDirectory() as tmp:
             assert all(folder==names[a] for a,op,folder in all_calls[2:]) and not any(a=="two" and o=="read" for a,o,_ in all_calls)
             assert all(args.strip(b'"')==names[a].encode() for a,server in servers.items() for action,args in server.imap_commands if action in (b"SELECT",b"EXAMINE"))
             assert c.scoped_alias("one",names["one"]) not in ("one",c.scoped_alias("two",names["one"]),c.scoped_alias("one",names["two"]))
+            _,writer_all,fields_all=c.output_options(["--all-mail",*args])
+            writer_all.write_output=out.append
+            assert c.emit_result(z,writer_all,fields_all)==0
+            assert "Appointment archived" in BytesParser(policy=policy.default).parsebytes(out[-1]).get_body(preferencelist=("plain",)).get_content()
+            print("PASS explicit All Mail preview retains archived notice")
             print("PASS distinct localized All Mail scopes reconcile archived notice without INBOX read; bounded scope-specific identity")
             def reject_all(fetcher,request=req):
                 try:c.collect(rules,request,fetcher,lambda:cutoff+1,all_mail=True)
@@ -189,3 +225,44 @@ with tempfile.TemporaryDirectory() as tmp:
     p=subprocess.run([sys.executable,str(here/"collect.py"),str(d/"missing"),str(cfg)],input=json.dumps(req).encode(),capture_output=True)
     assert p.returncode==2 and not p.stdout and p.stderr==b"mail collection incomplete; no result emitted\n"
     print("PASS CLI missing config produces fixed private-safe failure without network")
+
+    # Invalid header must be rejected before opening even the rules config.
+    argv=sys.argv
+    config=c.ruleslib.config
+    def forbidden(*a,**kw):raise AssertionError("configuration opened before header preflight")
+    try:
+        c.ruleslib.config=forbidden
+        sys.argv=["collect.py","unused","unused","--preview-message","mail@example.invalid","bad","Subject"]
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert c.main()==2
+    finally:
+        sys.argv=argv
+        c.ruleslib.config=config
+    print("PASS invalid preview header rejected before config or mailbox access")
+
+    # Deterministic synthetic CLI process: native transport is never called.
+    # Test both output branches with a closed pipe and a full device.
+    cli = """
+import importlib.util,sys
+spec=importlib.util.spec_from_file_location("collector",sys.argv[1])
+c=importlib.util.module_from_spec(spec);spec.loader.exec_module(c)
+sys.argv=[sys.argv[1],"unused","unused",*sys.argv[2:]]
+c.ruleslib.config=lambda *a: {}
+c.collect=lambda *a,**k: {"authorization":"offline_preview_only","collection":{"body_unavailable":0},"enumeration":{"window":{"end":1798131600}},"brief":{"action":"render","characters":5,"words":1,"plain":"Hello","html":"Hello"}}
+sys.exit(c.main())
+"""
+    for flags,expected in (([],b"mail collection incomplete; no result emitted\n"), (args,b"mail preview rejected; no complete artifact\n")):
+        cmd=[sys.executable,"-c",cli,str(here/"collect.py"),*flags]
+        okay=subprocess.run(cmd,input=b"{}",capture_output=True,timeout=15)
+        assert okay.returncode==0 and okay.stdout and not okay.stderr
+        if not flags:assert json.loads(okay.stdout)["brief"]["plain"]=="Hello"
+        else:assert BytesParser(policy=policy.default).parsebytes(okay.stdout)["X-WSP-Preview"]=="offline-only"
+        def fail(fd):
+            p=subprocess.run(cmd,input=b"{}",stdout=fd,stderr=subprocess.PIPE,timeout=15)
+            assert p.returncode==2 and p.stderr==expected
+        rd,wr=os.pipe();os.close(rd)
+        try:fail(wr)
+        finally:os.close(wr)
+        if pathlib.Path("/dev/full").exists():
+            with open("/dev/full","wb") as full:fail(full)
+    print("PASS both collector CLI output modes return fixed error on closed pipe and full output")

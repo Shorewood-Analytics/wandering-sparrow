@@ -209,10 +209,33 @@ def collect(rules, request, fetch, clock, all_mail=False):
                           "mailboxes_rechecked":len(enumerations),"candidate_uids":count,"body_unavailable":body_unavailable}
     return result
 
+def output_options(args):
+    all_mail=bool(args and args[0]=="--all-mail")
+    if all_mail:args=args[1:]
+    if not args:return all_mail,None,None
+    if len(args)!=4 or args[0]!="--preview-message":
+        raise Incomplete("usage")
+    message=load_module("wsp_brief_message", HERE/"brief-message.py")
+    message.headers(*args[1:])
+    return all_mail,message,args[1:]
+
+def emit_result(result,message,headers):
+    if message is None:
+        ruleslib.write_output((json.dumps(result,ensure_ascii=False,separators=(",",":"))+"\n").encode("utf-8"))
+        return 0
+    artifact=message.render(result,*headers)
+    if artifact is None:
+        print("brief message: no-op; no artifact",file=sys.stderr)
+        return 3
+    message.write_output(artifact)
+    return 0
+
 def main():
+    message=None
     try:
-        if len(sys.argv) not in (3,4) or len(sys.argv)==4 and sys.argv[3]!="--all-mail":
+        if len(sys.argv)<3:
             raise Incomplete("usage")
+        all_mail,message,headers=output_options(sys.argv[3:])
         rules=ruleslib.config(sys.argv[1],"ledger")
         raw=sys.stdin.buffer.read(ruleslib.MAX_INPUT+1)
         if len(raw)>ruleslib.MAX_INPUT:
@@ -226,11 +249,10 @@ def main():
             if transport is None:
                 transport=native_fetch(accounts(sys.argv[2],ruleslib.mailbox_roster(rules)))
             return transport(alias,op,*args,folder=folder)
-        result=collect(rules,request,fetch,lambda:int(time.time()),all_mail=len(sys.argv)==4)
-        print(json.dumps(result,ensure_ascii=False,separators=(",",":")),flush=True)
-        return 0
-    except (ValueError,OSError,UnicodeError,RecursionError,KeyError,OverflowError,subprocess.TimeoutExpired):
-        print("mail collection incomplete; no result emitted",file=sys.stderr)
+        result=collect(rules,request,fetch,lambda:int(time.time()),all_mail=all_mail)
+        return emit_result(result,message,headers)
+    except (ValueError,OSError,UnicodeError,RecursionError,KeyError,TypeError,OverflowError,subprocess.TimeoutExpired):
+        print("mail collection incomplete; no result emitted" if message is None else "mail preview rejected; no complete artifact",file=sys.stderr)
         return 2
 
 if __name__=="__main__":

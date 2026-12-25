@@ -48,6 +48,10 @@ echo 'PASS installed manifest-reconciled offline preview'
 printf '%s' '{"end":1798131600,"enumerations":[{"mailbox":"synthetic","search_since":"2026-12-22","search_started_epoch":1798131600,"search_completed_epoch":1798131601,"complete":true,"uidvalidity":1,"uids":[],"metadata":[]}],"messages":[],"date":"Thursday","greeting":"Good morning","signature":["Respectfully,","Assistant"],"records":[]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" brief-ledger | jq -e '.authorization=="offline_preview_only" and .enumeration.evidence=="caller_supplied_not_provider_verified" and .brief.action=="noop"' >/dev/null
 echo 'PASS installed calendar-day enumeration ledger'
 rc=0
+printf '%s' '{"end":1798131600,"enumerations":[{"mailbox":"synthetic","search_since":"2026-12-22","search_started_epoch":1798131600,"search_completed_epoch":1798131601,"complete":true,"uidvalidity":1,"uids":[],"metadata":[]}],"messages":[],"date":"Thursday","greeting":"Good morning","signature":["Respectfully,","Assistant"],"records":[]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" brief-message mock@example.invalid receiver@example.invalid 'Morning briefing' >"$tmp/preview-out" 2>/dev/null || rc=$?
+[ "$rc" -eq 3 ] && [ ! -s "$tmp/preview-out" ]
+echo 'PASS installed offline brief-message explicit no-op' 
+rc=0
 "$p/bin/wsp" heartbeat-monitor example repo ops 5 3 "$tmp/nonexistent-token" >"$tmp/monitor-out" 2>/dev/null || rc=$?
 [ "$rc" -eq 2 ] && [ ! -s "$tmp/monitor-out" ]
 echo 'PASS installed heartbeat monitor denies missing credential without network'
@@ -60,6 +64,11 @@ rc=0
 printf '%s\n' '{}' | XDG_CONFIG_HOME="$tmp/absent-collection-config" "$p/bin/wsp" brief-collect --all-mail >"$tmp/collect-all-out" 2>/dev/null || rc=$?
 [ "$rc" -eq 2 ] && [ ! -s "$tmp/collect-all-out" ]
 echo 'PASS installed explicit All Mail collector refuses absent private configuration without network'
+rc=0
+printf '%s\n' '{}' | XDG_CONFIG_HOME="$tmp/absent-collection-config" "$p/bin/wsp" brief-collect --all-mail --preview-message mock@example.invalid receiver@example.invalid 'Morning briefing' >"$tmp/collect-preview-out" 2>/dev/null || rc=$?
+[ "$rc" -eq 2 ] && [ ! -s "$tmp/collect-preview-out" ]
+echo 'PASS installed direct MIME collection refuses absent private configuration without network'
+
 printf 'From: mcinfo@ups.com\r\nSubject: UPS Update: Package Scheduled for Delivery Today\r\n\r\nTracking Number: 1Z1234567890123456\r\nDelivery Window: 9:00am to 12:30pm\r\n' | "$p/bin/wsp" parcel-candidate 2026-12-24 | jq -e '.tracking_candidate=="1Z1234567890123456" and .window.end=="2026-12-24T12:30:00" and .carrier_status=="not_checked"' >/dev/null
 echo 'PASS installed unified parcel email candidate'
 rc=0
