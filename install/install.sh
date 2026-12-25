@@ -1,14 +1,28 @@
 #!/bin/sh
 # Native Debian/Linux install after test. Never sudo, connect to a network, or start a service.
 set -eu
-[ "$#" -eq 2 ] || { echo "usage: install.sh ABSOLUTE_PREFIX ABSOLUTE_CONFIG_HOME" >&2; exit 2; }
-prefix=$1; config=$2
+usage(){ echo "usage: install.sh ABSOLUTE_PREFIX ABSOLUTE_CONFIG_HOME | --rollback ABSOLUTE_PREFIX releases/release.XXXXXX" >&2; exit 2; }
+rollback=0
+if [ "${1:-}" = --rollback ]; then
+    [ "$#" -eq 3 ] || usage
+    rollback=1; prefix=$2; target=$3
+else
+    [ "$#" -eq 2 ] || usage
+    prefix=$1; config=$2
+    case "$config" in /*) ;; *) exit 2;; esac
+    [ "$config" != / ] || exit 2
+fi
 case "$prefix" in /*) ;; *) exit 2;; esac
-case "$config" in /*) ;; *) exit 2;; esac
-[ "$prefix" != / ] && [ "$config" != / ] || exit 2
-for c in install mktemp mv ln jq python3 curl cmp readlink; do command -v "$c" >/dev/null || { echo "Missing required tool: $c" >&2; exit 2; }; done
+[ "$prefix" != / ] || exit 2
+required='mv ln cmp readlink mkdir rm cat'
+[ "$rollback" -eq 1 ] || required="$required install mktemp jq python3 curl chmod basename"
+for c in $required; do command -v "$c" >/dev/null || { echo "Missing required tool: $c" >&2; exit 2; }; done
 root="$prefix/libexec/wandering-sparrow"
-install -d -m 755 "$prefix/bin" "$root/releases"
+if [ "$rollback" -eq 1 ]; then
+    [ -d "$root/releases" ] && [ ! -L "$root/releases" ] || exit 2
+else
+    install -d -m 755 "$prefix/bin" "$root/releases"
+fi
 lock="$root/install.lock"
 mkdir "$lock" || { echo "Another installation holds the lock (inspect before removing)" >&2; exit 2; }
 stage=''; bin_tmp=''
@@ -32,15 +46,45 @@ old=''; old_previous=''
 if [ -L "$root/current" ]; then
     old=$(readlink "$root/current")
     valid_release "$old" || { echo "Unknown current release; refusing" >&2; exit 2; }
-    if [ -f "$root/$old/previous-release" ]; then
+    if [ -e "$root/$old/previous-release" ] || [ -L "$root/$old/previous-release" ]; then
+        [ -f "$root/$old/previous-release" ] && [ ! -L "$root/$old/previous-release" ] || exit 2
         old_previous=$(cat "$root/$old/previous-release")
-        valid_release "$old_previous" || { echo "Unknown previous release; refusing" >&2; exit 2; }
+        [ "$old_previous" != "$old" ] && valid_release "$old_previous" || { echo "Unknown previous release; refusing" >&2; exit 2; }
     fi
 elif [ -e "$root/current" ]; then echo "Unexpected current path" >&2; exit 2; fi
 if [ -e "$prefix/bin/wsp" ] || [ -L "$prefix/bin/wsp" ]; then
-    [ ! -L "$prefix/bin/wsp" ] && [ -n "$old" ] &&
-      cmp -s "$prefix/bin/wsp" "$root/$old/launcher" && cmp -s install/wsp "$root/$old/launcher" ||
+    [ -f "$prefix/bin/wsp" ] && [ ! -L "$prefix/bin/wsp" ] && [ -n "$old" ] &&
+      [ -f "$root/$old/launcher" ] && [ ! -L "$root/$old/launcher" ] &&
+      cmp -s "$prefix/bin/wsp" "$root/$old/launcher" &&
+      { [ "$rollback" -eq 1 ] || cmp -s install/wsp "$root/$old/launcher"; } ||
       { echo "Unknown or incompatible existing wsp launcher; refusing" >&2; exit 2; }
+fi
+if [ "$rollback" -eq 1 ]; then
+    # Reuse the two existing releases; only small metadata and one link
+    # change. Explicitly quiesce callers before switching or pruning.
+    [ -n "$old" ] && [ -f "$prefix/bin/wsp" ] && [ -x "$prefix/bin/wsp" ] &&
+      valid_release "$target" && { [ "$target" = "$old" ] || [ "$target" = "$old_previous" ]; } &&
+      [ -f "$root/$target/launcher" ] && [ ! -L "$root/$target/launcher" ] &&
+      cmp -s "$prefix/bin/wsp" "$root/$target/launcher" &&
+      [ -f "$root/$target/dispatch" ] && [ -x "$root/$target/dispatch" ] &&
+      [ ! -L "$root/$target/dispatch" ] &&
+      [ ! -L "$root/$target/previous-release" ] &&
+      { [ ! -e "$root/$target/previous-release" ] || [ -f "$root/$target/previous-release" ]; } ||
+      { echo "No compatible rollback target; refusing" >&2; exit 2; }
+    if [ "$target" = "$old" ]; then
+        echo 'Requested release is already active; no change.'
+        exit 0
+    fi
+    # First write the reverse reference. An interruption here still leaves
+    # the current pointer unchanged and both releases usable. Repeating
+    # the same explicitly pinned target (after stale lock inspection) is safe,
+    # even if the prior attempt switched the pointer before losing its receipt.
+    printf '%s\n' "$old" > "$lock/previous-release"
+    ln -s "$target" "$lock/current"
+    mv -fT "$lock/previous-release" "$root/$target/previous-release"
+    mv -Tf "$lock/current" "$root/current"
+    echo 'Switched to previous installed release; no configuration or services changed.'
+    exit 0
 fi
 stage=$(mktemp -d "$root/releases/release.XXXXXX")
 chmod 755 "$stage"

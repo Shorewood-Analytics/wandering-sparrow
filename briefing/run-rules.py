@@ -16,6 +16,14 @@ from zoneinfo import ZoneInfo
 MAX_CONFIG = 256 * 1024
 MAX_INPUT = 4 * 1024 * 1024
 
+def write_output(output):
+    remaining = memoryview(output)
+    while remaining:
+        n = os.write(sys.stdout.fileno(), remaining)
+        if n <= 0:
+            raise OSError("output write failed")
+        remaining = remaining[n:]
+
 def pairs(items):
     result = {}
     for k,v in items:

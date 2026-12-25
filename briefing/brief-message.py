@@ -3,7 +3,6 @@
 import hashlib
 import importlib.util
 import json
-import os
 from datetime import datetime, timezone
 from email import policy
 from email.message import EmailMessage
@@ -74,6 +73,8 @@ def render(result, sender, recipient, subject):
         raise ValueError("MIME output cap")
     return output
 
+write_output = ruleslib.write_output
+
 def main():
     try:
         if len(sys.argv) != 5:
@@ -89,12 +90,7 @@ def main():
         if output is None:
             print("brief message: no-op; no artifact", file=sys.stderr)
             return 3
-        remaining = memoryview(output)
-        while remaining:
-            n = os.write(sys.stdout.fileno(), remaining)
-            if n <= 0:
-                raise OSError("output write failed")
-            remaining = remaining[n:]
+        write_output(output)
         return 0
     except (ValueError, OSError, UnicodeError, RecursionError, KeyError,
             TypeError, OverflowError, subprocess.TimeoutExpired):
