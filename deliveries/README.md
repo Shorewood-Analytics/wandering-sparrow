@@ -34,3 +34,19 @@ partial JSON report, exit 2 means collection failed with no report, exit 0 means
 the configured batch was processed, **not** that every carrier notice was recognized
 or that any delivery status is true. INBOX/All Mail scopes are not a complete account
 history. Live Gmail/carrier behavior and credentials have not been qualified.
+
+### Read-only shipment observation view
+
+The collector also emits `shipment_views` indexed into its unchanged `groups`
+array (zero-based indices, not chronology). Track candidates are grouped only by
+carrier and candidate tracking ID, not established package identity. Separate
+whole notices, partial notices, whole claimed scans, and untracked notices.
+An explicit estimate is shown only as a **unique observed email estimate** when
+all non-delivered whole notices have the same date/window/by-time tuple. Missing
+or conflicting values yield an unresolved state. The actual scan remains a
+separate email claim, not a current forecast. A delivered partial never proves
+whole-shipment delivery. Neither receipt order nor the email Date establishes
+carrier revision order; `current_forecast` is always null. An unclassified source
+or a reused tracking ID can leave even this bounded view incomplete.
+
+Official service boundary (checked 2026-12-24): [FedEx authorization](https://developer.fedex.com/api/en-na/catalog/authorization/docs.html) requires project OAuth credentials; its [Basic Integrated Visibility](https://developer.fedex.com/api/en-mf/catalog/track/v1/docs.html) provides tracking detail but not every shipment has an estimated delivery window. [Advanced Integrated Visibility pricing](https://developer.fedex.com/api/en-us/guides/pricing-guide.html) requires billing and charges by tracking number. [UPS onboarding](https://developer.ups.com/get-started?loc=en_EN) requires OAuth application credentials; [Track API](https://developer.ups.com/tag/Tracking?loc=en_US) and [Track Alert catalogue](https://developer.ups.com/catalog?loc=en_CA) document pull and push options. [USPS onboarding](https://developers.usps.com/getting-started) requires a business account and OAuth; [Tracking 3.2](https://developers.usps.com/trackingv3r2) and [Subscriptions 3.2](https://developers.usps.com/subscriptions-trackingv3r2) describe tracking and a listener URL with OAuth. None establishes credential-free recipient tracking or a one-minute end-to-end delivery guarantee. Do not automate public tracking pages or register billing/API credentials without separate authorization. [Gmail's IMAP OAuth scope](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) is full mail access; read-only client behavior is not a server-enforced app-password restriction. Gmail API [read-only scope](https://developers.google.com/workspace/gmail/api/auth/scopes) requires separate OAuth provisioning, not the existing app password. The present code does not connect to carrier APIs.

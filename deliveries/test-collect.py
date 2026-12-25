@@ -117,3 +117,54 @@ try:
     else:raise AssertionError("native crash misreported as ordinary ambiguity")
 finally:m.parcel.subprocess.run=original_run
 print("PASS native process crash aborts batch rather than ordinary unclassified")
+
+# A synthetic large HTML-only delivery chain. A revision, stale copy and
+# later scan must never be ordered by receipt time or untrusted Date header.
+def fedex_html(subject,body,photo=False,pad=False,day="Thu, 24 Dec 2026 23:59:00 -0700"):
+    x=EmailMessage()
+    x["From"]="TrackingUpdates@fedex.com";x["Subject"]=subject
+    x["Date"]=day
+    # The filler is hidden; bounded HTML parsing must retain visible labels.
+    filler="<style>"+("x"*205*1024)+"</style>" if pad else ""
+    x.set_content("<html><head>"+filler+"</head><body>"+body+"</body></html>",subtype="html")
+    if photo:x.add_attachment(b"synthetic jpeg",maintype="image",subtype="jpeg",filename="synthetic.jpg")
+    return x.as_bytes()
+initial=fedex_html(f"Your shipment is out for delivery today {T}",
+  f"<div>Tracking ID {T}</div><div>Estimated delivery date Thu, 12/24/2026</div><div>Estimated between 9:00am and 12:30pm</div>",pad=True)
+assert 200*1024<len(initial)<240*1024
+revision=fedex_html(f"Your shipment is out for delivery today {T}",
+  f"<div>Tracking ID {T}</div><div>Estimated delivery date Thu, 12/24/2026</div><div>Estimated between 11:00am and 2:30pm</div>")
+scan=fedex_html(f"Your shipment was delivered {T}",
+  f"<div>Tracking ID {T}</div><div>Delivered Date Thu, 12/24/2026 3:20pm</div>",photo=True)
+subpiece=fedex_html(f"Part of your shipment was delivered {T}",
+  f"<div>Tracking ID {T}</div><div>Delivered Date Thu, 12/24/2026 1:20pm</div>",photo=True)
+relative_midnight=fedex_html(f"Your shipment is scheduled for delivery tomorrow {T}",
+  f"<div>Tracking ID {T}</div><div>Estimated between 9:00am and 12:30pm</div>")
+rows["a"]={1:(start,initial),2:(start+40,revision),3:(start+80,scan),4:(start+100,subpiece),5:(start+120,relative_midnight)}
+rows["b"]={1:(start+60,initial)}
+q=run();g=q["groups"];v=q["shipment_views"]["tracked"][0]
+assert len(g)==5 and len(g[0]["sources"])==2
+assert v["observed_estimate_state"]=="conflicting" and v["unique_observed_estimate"] is None and v["current_forecast"] is None
+assert v["revision_order"]=="not_established" and v["carrier_status"]=="not_checked"
+assert v["whole_scan_groups"]==[2] and v["partial_notice_groups"]==[3]
+assert g[2]["candidate"]["delivered_local"]=="2026-12-24T15:20:00"
+assert g[3]["candidate"]["delivered_local"]=="2026-12-24T13:20:00"
+assert g[4]["candidate"]["date"] is None
+assert g[2]["candidate"]["photo_candidates"]==[{"type":"image/jpeg","size":14,"proof_verified":False}]
+assert "synthetic.jpg" not in json.dumps(q)
+print("PASS large HTML initial/revised/stale receipt chain remains conflicting; scan and partial separate; JPEG hint only")
+rows["a"]={1:(start,initial),2:(start+40,subpiece)}
+rows["b"]={1:(start+60,initial),2:(start+100,untracked)}
+q=run();v=q["shipment_views"]["tracked"][0]
+assert v["unique_observed_estimate"]["window"]["start"]=="2026-12-24T09:00:00" and v["current_forecast"] is None
+assert v["whole_scan_groups"]==[] and v["partial_notice_groups"]==[1] and q["shipment_views"]["untracked_notice_groups"]==[2]
+print("PASS one observed estimate not current; delivered partial not promoted; untracked separate")
+rows["a"]={1:(start,initial),2:(start+40,relative_midnight)}
+rows["b"]={}
+q=run();v=q["shipment_views"]["tracked"][0]
+assert v["observed_estimate_state"]=="incomplete" and v["unique_observed_estimate"] is None and v["current_forecast"] is None
+print("PASS unresolved relative date blocks even one otherwise explicit estimate")
+rows["a"]={1:(start,subpiece)}
+q=run();v=q["shipment_views"]["tracked"][0]
+assert v["whole_notice_groups"]==[] and v["whole_scan_groups"]==[] and v["partial_notice_groups"]==[0] and v["observed_estimate_state"]=="unavailable"
+print("PASS partial-only evidence has no whole shipment scan or estimate")
