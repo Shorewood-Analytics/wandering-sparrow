@@ -15,3 +15,22 @@ Run `make test` from the repository root. All fixtures are invented; no actual e
 Use `wsp parcel-candidate 2026-12-24 < synthetic.eml` (the argument is the explicitly known message-local date, not an inferred time zone). This is one offline, bounded raw-MIME-to-JSON candidate pipeline using the native C sender/tracking filter, standard-library MIME decoder, and existing strict FedEx jq formatter. Exit 0 emits one candidate, 1 means no recognized sender/subject, 2 means incomplete or ambiguous input, with no partial stdout. FedEx strict body/subject mismatch fails; UPS/USPS status and ID may survive an unresolved ETA, but no conflicting time assertion is emitted. The UPS and USPS date/window forms are narrow synthetic layouts, not authenticated real-provider templates. The output separates email sender, shipment sender hint, tracking candidate, subject status hint, date-only, estimated window, single by-time deadline and claimed actual delivery time. Missing tracking remains null; never substitute an order reference. Amazon produces a notice-only candidate; DHL is not recognized because the sender/template is not qualified. Only FedEx JPEG attachment metadata is exposed and explicitly unverified; no raw body, link, image, attachment bytes, send, or calendar operation. Caller must independently obtain destination timezone, sender authentication, current carrier state and shipment association. Date/time is unverified and is not dispatch authorization. No actual mailbox or carrier network request is made.
 
 The candidate tracking formats are deliberately narrower than provider-wide capabilities: [UPS Tracking Support](https://www.ups.com/us/en/support/tracking-support) documents multiple formats; our narrow UPS 1Z-format candidate is not a claim all UPS shipments use 1Z. [USPS Tracking Basics](https://faq.usps.com/s/article/USPS-Tracking-The-Basics) describes tracking and delivery notices, and its [Text Tracking FAQ](https://www.usps.com/sms-tracking/) differentiates delivery date/window and actual activity. Those sources do not establish the synthetic email grammar or sender identity. [DHL Express](https://www.dhl.com/discover/en-gb/ship-with-dhl/contact-us/get-in-touch) documents 10-digit waybills; this does not establish a trusted sender or permit guessing based on an arbitrary 10-digit number.
+
+### Private collection (synthetic qualification only)
+
+`printf '{"end":%s}\n' "$(date +%s)" | wsp parcel-collect [--all-mail]` (omit bracketed option for INBOX).
+Uses the existing private ledger mailbox roster and accounts config, previous Denver
+calendar day through the explicit epoch cutoff, native receipt metadata, bounded
+raw frames, and final UID re-enumeration. No local database, persistence, scheduler,
+carrier network query, calendar, or send. Output is private: it contains candidate
+shipment identifiers and sender hints. Never redirect it into a public log or repository.
+Only identical raw candidate messages are grouped; different messages (even with
+the same tracking ID or conflicting status), partial notices and missing IDs stay
+separate. Receipt is not a delivery timestamp or message-local date. Relative-only
+dates remain unresolved; explicit email dates are unverified. Unsupported subjects and senders within the known carrier domains (FedEx, UPS,
+USPS, Amazon, DHL) are not silently ignored. Unclassified messages
+are counted by opaque source ID; exit 1 means classification incomplete with a
+partial JSON report, exit 2 means collection failed with no report, exit 0 means
+the configured batch was processed, **not** that every carrier notice was recognized
+or that any delivery status is true. INBOX/All Mail scopes are not a complete account
+history. Live Gmail/carrier behavior and credentials have not been qualified.

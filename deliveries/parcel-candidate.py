@@ -88,7 +88,7 @@ def fields_for_other(carrier,status,subject,text,message_date):
     if carrier=="amazon":return None,None,None,None
     dates=[];windows=[];actual=[];deadline=[]
     subject_fold=subject.casefold()
-    if carrier=="ups" and status=="scheduled":
+    if carrier=="ups" and status=="scheduled" and message_date is not None:
         if subject_fold=="ups update: package scheduled for delivery today":
             dates.append(message_date)
         elif subject_fold=="ups update: package scheduled for delivery tomorrow":
@@ -131,7 +131,7 @@ def fields_for_other(carrier,status,subject,text,message_date):
     stamp=day.isoformat()
     return stamp,({"start":stamp+"T"+window[0],"end":stamp+"T"+window[1]} if window else None),None,(stamp+"T"+by if by else None)
 
-def candidate(raw,message_date):
+def candidate(raw,message_date,strict_subject=False):
     if not raw or len(raw)>mime.MAX_MESSAGE:raise Invalid("message size")
     message=BytesParser(policy=default).parsebytes(raw,headersonly=True)
     if message.defects or len(message.get_all("From",[]))!=1 or len(message.get_all("Subject",[]))!=1:
@@ -146,7 +146,14 @@ def candidate(raw,message_date):
     # Use the existing native filter with decoded, single-address headers.
     raw_filter=("From: "+address+"\nSubject: "+title+"\n\n"+envelope["text"]).encode("utf-8")
     p=subprocess.run([str(HERE.parent/"mail-filter")],input=raw_filter,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5)
-    if p.returncode==1 and not p.stdout:return None
+    if p.returncode==1 and not p.stdout:
+        if strict_subject:
+            domain=address.rsplit("@",1)[1].lower().rstrip(".")
+            if any(domain==d or domain.endswith("."+d) for d in
+                   ("fedex.com","ups.com","usps.com","amazon.com","dhl.com")):
+                raise Invalid("unsupported carrier sender or subject")
+        return None
+    if p.returncode not in (0,1,2):raise OSError("native classifier failure")
     if p.returncode or not p.stdout.endswith(b"\n") or len(p.stdout)>1024:raise Invalid("native classifier")
     row=p.stdout[:-1].decode("utf-8").split("\t")
     if len(row)!=7 or row[3]!=address or row[6]!="verification_required":raise Invalid("native fields")
@@ -169,7 +176,8 @@ def candidate(raw,message_date):
     # No content on disk, no remote links, no assertion that a photo is proof.
     if carrier=="fedex":
         envelope["from"]=address
-        q=subprocess.run(["jq","-ce","--arg","message_local_date",message_date.isoformat(),"-f",str(HERE/"fedex-candidate.jq")],input=json.dumps(envelope,ensure_ascii=False).encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5)
+        q=subprocess.run(["jq","-ce","--arg","message_local_date",message_date.isoformat() if message_date is not None else "", "-f",str(HERE/"fedex-candidate.jq")],input=json.dumps(envelope,ensure_ascii=False).encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5)
+        if q.returncode not in (0,1,4,5):raise OSError("FedEx parser failure")
         if q.returncode:raise Invalid("FedEx strict candidate rejected")
         x=json.loads(q.stdout)
         if x["tracking"]!=track or x["partial"]!=result["partial"]:raise Invalid("FedEx disagreement")

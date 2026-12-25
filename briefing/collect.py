@@ -108,7 +108,7 @@ def receipt(raw, generation, uid, lower, upper):
         raise Incomplete("receipt metadata")
     return obj
 
-def message(raw, metadata, alias):
+def body_frame(raw, metadata):
     if not isinstance(raw,bytes) or len(raw)>MAX_BODY+256:
         raise Incomplete("body frame limit")
     head,sep,body=raw.partition(b"\n")
@@ -117,6 +117,10 @@ def message(raw, metadata, alias):
     frame=ruleslib.parse(head)
     if not isinstance(frame,dict) or set(frame)!={"uidvalidity","uid","received_epoch","bytes"} or any(type(v) is not int for v in frame.values()) or any(frame[k]!=v for k,v in metadata.items()) or not 1<=frame["bytes"]<=MAX_BODY or frame["bytes"]!=len(body):
         raise Incomplete("body metadata mismatch")
+    return body
+
+def message(raw, metadata, alias):
+    body=body_frame(raw,metadata)
     normalized=intake.normalize_envelope(body,alias,metadata["uidvalidity"],metadata["uid"],metadata["received_epoch"])
     return normalized["message"],normalized["body_state"]
 
@@ -128,17 +132,8 @@ def all_folder(raw):
 def scoped_alias(alias,folder):
     return hashlib.sha256(("gmail_all\0"+alias+"\0"+folder).encode("ascii")).hexdigest()
 
-def collect(rules, request, fetch, clock, all_mail=False):
-    if not isinstance(request,dict) or set(request)!={"end","date","greeting","signature","records"}:
-        raise Incomplete("request schema")
-    end=request["end"]
+def enumerate_messages(aliases,end,fetch,clock,consume,all_mail=False):
     start,coarse,lower,upper=ruleslib.ledger_window(end)
-    aliases=ruleslib.mailbox_roster(rules)
-    # Validate source rules and every non-mail brief field before any
-    # credential access or mailbox operation. Empty preview is discarded.
-    preflight={k:request[k] for k in ("date","greeting","signature","records")}
-    preflight.update(window={"start":start,"end":end},expected_ids=[],messages=[])
-    ruleslib.preview(HERE,{"sources":rules["sources"]},preflight,max_seconds=49*3600)
     # Discover every All Mail scope before enumerating; pin the name
     # through all subsequent native operations. Preserve existing INBOX IDs.
     folders={}
@@ -156,9 +151,7 @@ def collect(rules, request, fetch, clock, all_mail=False):
         return fetch(alias,op,*args)
     date=f"{coarse.day:02d}-{MONTHS[coarse.month-1]}-{coarse.year:04d}"
     enumerations=[]
-    messages=[]
     count=0
-    body_unavailable=0
     # Enumerate every configured mailbox independently before inspecting bodies.
     for alias in aliases:
         before=clock()
@@ -181,14 +174,33 @@ def collect(rules, request, fetch, clock, all_mail=False):
             row["metadata"].append(meta)
             # Never request bodies outside the exact receipt window.
             if start<=meta["received_epoch"]<end:
-                normalized,state=message(scoped_fetch(alias,"read",generation,uid),meta,identities[alias])
-                messages.append(normalized)
-                body_unavailable+=int(state=="unavailable")
+                consume(body_frame(scoped_fetch(alias,"read",generation,uid),meta),meta,identities[alias])
     # Re-enumeration is deliberately strict: if the coarse candidate set
     # changes at any point, the batch is incomplete, not a successful no-op.
     for row in enumerations:
         if search(scoped_fetch(original[row["mailbox"]],"search",date))!=(row["uidvalidity"],row["uids"]):
             raise Incomplete("mailbox changed")
+    return enumerations,identities,count
+
+def collect(rules, request, fetch, clock, all_mail=False):
+    if not isinstance(request,dict) or set(request)!={"end","date","greeting","signature","records"}:
+        raise Incomplete("request schema")
+    end=request["end"]
+    start,coarse,lower,upper=ruleslib.ledger_window(end)
+    aliases=ruleslib.mailbox_roster(rules)
+    # Validate source rules and every non-mail brief field before any
+    # credential access or mailbox operation. Empty preview is discarded.
+    preflight={k:request[k] for k in ("date","greeting","signature","records")}
+    preflight.update(window={"start":start,"end":end},expected_ids=[],messages=[])
+    ruleslib.preview(HERE,{"sources":rules["sources"]},preflight,max_seconds=49*3600)
+    messages=[]
+    body_unavailable=0
+    def consume(body,meta,alias):
+        nonlocal body_unavailable
+        normalized=intake.normalize_envelope(body,alias,meta["uidvalidity"],meta["uid"],meta["received_epoch"])
+        messages.append(normalized["message"])
+        body_unavailable+=int(normalized["body_state"]=="unavailable")
+    enumerations,identities,count=enumerate_messages(aliases,end,fetch,clock,consume,all_mail)
     env=dict(request,enumerations=enumerations,messages=messages)
     scoped_rules=dict(rules,mailboxes=list(identities.values()))
     result=ruleslib.parse(ruleslib.ledger_preview(HERE,scoped_rules,env))
