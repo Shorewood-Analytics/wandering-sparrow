@@ -60,3 +60,9 @@ rc=0
 printf '%s\n' '{}' | XDG_CONFIG_HOME="$tmp/absent-collection-config" "$p/bin/wsp" brief-collect --all-mail >"$tmp/collect-all-out" 2>/dev/null || rc=$?
 [ "$rc" -eq 2 ] && [ ! -s "$tmp/collect-all-out" ]
 echo 'PASS installed explicit All Mail collector refuses absent private configuration without network'
+printf 'From: mcinfo@ups.com\r\nSubject: UPS Update: Package Scheduled for Delivery Today\r\n\r\nTracking Number: 1Z1234567890123456\r\nDelivery Window: 9:00am to 12:30pm\r\n' | "$p/bin/wsp" parcel-candidate 2026-12-24 | jq -e '.tracking_candidate=="1Z1234567890123456" and .window.end=="2026-12-24T12:30:00" and .carrier_status=="not_checked"' >/dev/null
+echo 'PASS installed unified parcel email candidate'
+rc=0
+printf '%s\n' '{}' | XDG_CONFIG_HOME="$tmp/absent-collection-config" "$p/bin/wsp" parcel-collect >"$tmp/parcel-collect-out" 2>/dev/null || rc=$?
+[ "$rc" -eq 2 ] && [ ! -s "$tmp/parcel-collect-out" ]
+echo 'PASS installed parcel collector refuses absent private configuration without network'
