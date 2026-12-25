@@ -17,6 +17,7 @@ def load(name,path):
     m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
 c=load("collect",here/"collect.py")
 mock=load("mock",here.parent/"test-mock.py")
+bm=load("brief_message",here/"brief-message.py")
 cutoff=int(datetime(2026,12,24,18,tzinfo=ZoneInfo("America/Denver")).timestamp())
 rules={"sources":[{"sender":"notice@clinic.example.invalid","care_subject_prefixes":["Appointment"],"exclude_subject_prefixes":["Sign-in"]}],"mailboxes":["one","two"]}
 req=dict(end=cutoff,date="Thursday",greeting="Good evening",signature=["Respectfully,","Assistant"],records=[])
@@ -44,6 +45,12 @@ with tempfile.TemporaryDirectory() as tmp:
             assert z["brief"]["plain"].count("[Unverified] Appointment tomorrow")==1 and "Private synthetic" not in z["brief"]["plain"]
             assert calls[:2]==[("one","search"),("two","search")] and calls[-2:]==calls[:2] and ("two","read") not in calls and not one.seen and not two.seen
             print("PASS real native loopback TLS search and receipt to reconciled brief, no outside-window body fetch")
+            from email import policy
+            from email.parser import BytesParser
+            artifact=bm.render(z,"mock@example.invalid","receiver@example.invalid","Evening briefing")
+            parsed=BytesParser(policy=policy.default).parsebytes(artifact)
+            assert parsed["X-WSP-Preview"]=="offline-only" and "Appointment tomorrow" in parsed.get_body(preferencelist=("plain",)).get_content() and "Private synthetic text" not in parsed.get_body(preferencelist=("plain",)).get_content()
+            print("PASS native loopback collection result renders a private MIME artifact in-process")
             cache=dict(captured)
             def replay(a,o,*args): return cache[(a,o,*args)]
             def reject(fetcher, request=req):

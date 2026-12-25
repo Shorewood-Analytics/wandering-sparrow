@@ -48,6 +48,10 @@ echo 'PASS installed manifest-reconciled offline preview'
 printf '%s' '{"end":1798131600,"enumerations":[{"mailbox":"synthetic","search_since":"2026-12-22","search_started_epoch":1798131600,"search_completed_epoch":1798131601,"complete":true,"uidvalidity":1,"uids":[],"metadata":[]}],"messages":[],"date":"Thursday","greeting":"Good morning","signature":["Respectfully,","Assistant"],"records":[]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" brief-ledger | jq -e '.authorization=="offline_preview_only" and .enumeration.evidence=="caller_supplied_not_provider_verified" and .brief.action=="noop"' >/dev/null
 echo 'PASS installed calendar-day enumeration ledger'
 rc=0
+printf '%s' '{"end":1798131600,"enumerations":[{"mailbox":"synthetic","search_since":"2026-12-22","search_started_epoch":1798131600,"search_completed_epoch":1798131601,"complete":true,"uidvalidity":1,"uids":[],"metadata":[]}],"messages":[],"date":"Thursday","greeting":"Good morning","signature":["Respectfully,","Assistant"],"records":[]}' | XDG_CONFIG_HOME="$c" "$p/bin/wsp" brief-message mock@example.invalid receiver@example.invalid 'Morning briefing' >"$tmp/preview-out" 2>/dev/null || rc=$?
+[ "$rc" -eq 3 ] && [ ! -s "$tmp/preview-out" ]
+echo 'PASS installed offline brief-message explicit no-op' 
+rc=0
 "$p/bin/wsp" heartbeat-monitor example repo ops 5 3 "$tmp/nonexistent-token" >"$tmp/monitor-out" 2>/dev/null || rc=$?
 [ "$rc" -eq 2 ] && [ ! -s "$tmp/monitor-out" ]
 echo 'PASS installed heartbeat monitor denies missing credential without network'
