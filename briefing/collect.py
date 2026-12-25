@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Explicit read-only recent-mail collection; no sends, storage or scheduler."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -70,12 +71,14 @@ def accounts(path, aliases):
 
 def native_fetch(config):
     deadline=time.monotonic()+MAX_SECONDS
-    def fetch(alias, op, *args):
+    def fetch(alias, op, *args, folder=None):
         remaining=min(25, deadline-time.monotonic())
         if remaining<=0:
             raise Incomplete("collection deadline")
         account,password=config[alias]
-        cmd=[str(HERE.parent/"mail-fetch"),account,op,*map(str,args)]
+        cmd=[str(HERE.parent/"mail-fetch")]
+        if folder is not None:cmd+=["--all-mail",folder]
+        cmd += [account,op,*map(str,args)]
         p=subprocess.run(cmd,input=password,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=remaining)
         if p.returncode or len(p.stdout)>MAX_BODY+256:
             raise Incomplete("native fetch unsuccessful")
@@ -117,7 +120,15 @@ def message(raw, metadata, alias):
     normalized=intake.normalize_envelope(body,alias,metadata["uidvalidity"],metadata["uid"],metadata["received_epoch"])
     return normalized["message"],normalized["body_state"]
 
-def collect(rules, request, fetch, clock):
+def all_folder(raw):
+    if not isinstance(raw,bytes) or not re.fullmatch(rb"[A-Za-z0-9 ._/&+,\[\]()=\-]{1,255}\n",raw) or raw[:-1].lower() in (b"inbox",b".",b".."):
+        raise Incomplete("All Mail folder")
+    return raw[:-1].decode("ascii")
+
+def scoped_alias(alias,folder):
+    return hashlib.sha256(("gmail_all\0"+alias+"\0"+folder).encode("ascii")).hexdigest()
+
+def collect(rules, request, fetch, clock, all_mail=False):
     if not isinstance(request,dict) or set(request)!={"end","date","greeting","signature","records"}:
         raise Incomplete("request schema")
     end=request["end"]
@@ -128,6 +139,21 @@ def collect(rules, request, fetch, clock):
     preflight={k:request[k] for k in ("date","greeting","signature","records")}
     preflight.update(window={"start":start,"end":end},expected_ids=[],messages=[])
     ruleslib.preview(HERE,{"sources":rules["sources"]},preflight,max_seconds=49*3600)
+    # Discover every All Mail scope before enumerating; pin the name
+    # through all subsequent native operations. Preserve existing INBOX IDs.
+    folders={}
+    identities={a:a for a in aliases}
+    if all_mail:
+        now=clock()
+        if type(now) is not int or now<end:raise Incomplete("future cutoff")
+        for alias in aliases:
+            folders[alias]=all_folder(fetch(alias,"discover-all"))
+            identities[alias]=scoped_alias(alias,folders[alias])
+    original={v:k for k,v in identities.items()}
+    if len(original)!=len(aliases):raise Incomplete("scope identity collision")
+    def scoped_fetch(alias,op,*args):
+        if all_mail:return fetch(alias,op,*args,folder=folders[alias])
+        return fetch(alias,op,*args)
     date=f"{coarse.day:02d}-{MONTHS[coarse.month-1]}-{coarse.year:04d}"
     enumerations=[]
     messages=[]
@@ -138,41 +164,42 @@ def collect(rules, request, fetch, clock):
         before=clock()
         if type(before) is not int or before<end:
             raise Incomplete("future cutoff")
-        generation,uids=search(fetch(alias,"search",date))
+        generation,uids=search(scoped_fetch(alias,"search",date))
         after=clock()
         if type(after) is not int or after<before:
             raise Incomplete("search timing")
         count+=len(uids)
         if count>512:
             raise Incomplete("aggregate UID limit")
-        enumerations.append(dict(mailbox=alias, search_since=coarse.isoformat(),
+        enumerations.append(dict(mailbox=identities[alias], search_since=coarse.isoformat(),
             search_started_epoch=before,search_completed_epoch=after,complete=True,
             uidvalidity=generation,uids=uids,metadata=[]))
     for row in enumerations:
-        alias,generation=row["mailbox"],row["uidvalidity"]
+        alias,generation=original[row["mailbox"]],row["uidvalidity"]
         for uid in row["uids"]:
-            meta=receipt(fetch(alias,"metadata",generation,uid),generation,uid,lower,upper)
+            meta=receipt(scoped_fetch(alias,"metadata",generation,uid),generation,uid,lower,upper)
             row["metadata"].append(meta)
             # Never request bodies outside the exact receipt window.
             if start<=meta["received_epoch"]<end:
-                normalized,state=message(fetch(alias,"read",generation,uid),meta,alias)
+                normalized,state=message(scoped_fetch(alias,"read",generation,uid),meta,identities[alias])
                 messages.append(normalized)
                 body_unavailable+=int(state=="unavailable")
     # Re-enumeration is deliberately strict: if the coarse candidate set
     # changes at any point, the batch is incomplete, not a successful no-op.
     for row in enumerations:
-        if search(fetch(row["mailbox"],"search",date))!=(row["uidvalidity"],row["uids"]):
+        if search(scoped_fetch(original[row["mailbox"]],"search",date))!=(row["uidvalidity"],row["uids"]):
             raise Incomplete("mailbox changed")
     env=dict(request,enumerations=enumerations,messages=messages)
-    result=ruleslib.parse(ruleslib.ledger_preview(HERE,rules,env))
+    scoped_rules=dict(rules,mailboxes=list(identities.values()))
+    result=ruleslib.parse(ruleslib.ledger_preview(HERE,scoped_rules,env))
     result["collection"]={"evidence":"native_read_only_rechecked_not_provider_qualified",
-                          "mailbox_scope":"gmail_inbox_only",
+                          "mailbox_scope":"gmail_all_special_use_only" if all_mail else "gmail_inbox_only",
                           "mailboxes_rechecked":len(enumerations),"candidate_uids":count,"body_unavailable":body_unavailable}
     return result
 
 def main():
     try:
-        if len(sys.argv)!=3:
+        if len(sys.argv) not in (3,4) or len(sys.argv)==4 and sys.argv[3]!="--all-mail":
             raise Incomplete("usage")
         rules=ruleslib.config(sys.argv[1],"ledger")
         raw=sys.stdin.buffer.read(ruleslib.MAX_INPUT+1)
@@ -182,12 +209,12 @@ def main():
         # Defer private credential access until after collect's input
         # preflight, then validate every mailbox before the first read.
         transport=None
-        def fetch(alias,op,*args):
+        def fetch(alias,op,*args,folder=None):
             nonlocal transport
             if transport is None:
                 transport=native_fetch(accounts(sys.argv[2],ruleslib.mailbox_roster(rules)))
-            return transport(alias,op,*args)
-        result=collect(rules,request,fetch,lambda:int(time.time()))
+            return transport(alias,op,*args,folder=folder)
+        result=collect(rules,request,fetch,lambda:int(time.time()),all_mail=len(sys.argv)==4)
         print(json.dumps(result,ensure_ascii=False,separators=(",",":")),flush=True)
         return 0
     except (ValueError,OSError,UnicodeError,RecursionError,KeyError,OverflowError,subprocess.TimeoutExpired):

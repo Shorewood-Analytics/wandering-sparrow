@@ -19,6 +19,11 @@ class TLSFixture(socketserver.TCPServer):
         self.authenticated = 0
         self.imap_payload=MAIL
         self.seen=False
+        self.imap_commands=[]
+        self.required_folder=None
+        self.list_ok=True
+        self.disconnect_after_list=False
+        self.list_response=b'* LIST (\\HasNoChildren \\All) "/" "[Gmail]/Courrier"\r\n'
         self.examine_ok=True
         self.uidvalidity=1
         self.search_response=b"* SEARCH 1 2 3\r\n"
@@ -60,6 +65,7 @@ class IMAP(Fixture):
             if not line: return
             parts = line.split(b' ', 2); tag, action = parts[:2]; action = action.upper()
             args = parts[2] if len(parts) > 2 else b''
+            if action!=b'AUTHENTICATE': self.server.imap_commands.append((action,args))
             if action == b'CAPABILITY':
                 self.send(b'* CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR\r\n'+tag+b' OK CAPABILITY\r\n')
             elif action == b'AUTHENTICATE' and args.startswith(b'PLAIN'):
@@ -68,7 +74,13 @@ class IMAP(Fixture):
                 else: encoded = payload[1]
                 authorized = self.auth(encoded)
                 self.send(tag+(b' OK authenticated\r\n' if authorized else b' NO authentication failed\r\n'))
+            elif action == b'LIST' and authorized:
+                try:self.send(self.server.list_response+tag+(b' OK list complete\r\n' if self.server.list_ok else b' NO list refused\r\n'))
+                except (BrokenPipeError,ConnectionResetError,ssl.SSLError):return
+                if self.server.disconnect_after_list:return
             elif action in (b'SELECT', b'EXAMINE') and authorized:
+                if self.server.required_folder is not None and args.strip(b'"')!=self.server.required_folder:
+                    self.send(tag+b' NO unexpected folder\r\n');continue
                 read_only=action==b'EXAMINE' and self.server.examine_ok
                 mode=b'READ-ONLY' if read_only else b'READ-WRITE'
                 if action==b'EXAMINE' and self.server.false_readonly:
@@ -173,6 +185,51 @@ def main():
                     return subprocess.run(params,input=credential+b'\n',capture_output=True,timeout=25)
                 p=run_fetch('search','24-Dec-2026');assert p.returncode==0 and p.stdout==b'UIDVALIDITY 1\n1\n2\n3\n',(p.returncode,p.stdout,p.stderr)
                 print('PASS native IMAP UID SEARCH on read-only TLS connection')
+
+                folder=b"[Gmail]/Tous les messages &AMk-"
+                response=b'* LIST (\\HasNoChildren) "/" "INBOX"\r\n* LIST () "/" "Research: 2026"\r\n* LIST (\\HasNoChildren \\aLl) "/" "'+folder+b'"\r\n'
+                response=b'* LIST () "/" "Ben\'s docs"\r\n'+response
+                imap.list_response=response
+                def all_fetch(op,*params,name=folder):
+                    cmd=['./mail-fetch']
+                    if name is not None:cmd+=['--all-mail',name.decode()]
+                    cmd+=['--fixture',str(imap.server_address[1]),str(cert),op,*params]
+                    return subprocess.run(cmd,input=PASSWORD+b'\n',capture_output=True,timeout=25)
+                imap.imap_commands.clear()
+                found=all_fetch('discover-all',name=None)
+                assert found.returncode==0 and found.stdout==folder+b'\n',found.stderr
+                assert [a for a,_ in imap.imap_commands if a not in (b'CAPABILITY',b'LOGOUT')]==[b'LIST'],imap.imap_commands
+                print('PASS native special-use discovery without a selected mailbox')
+                imap.list_response=b'* LIST (\\All) "/" [Gmail]/AllMail\r\n'
+                found=all_fetch('discover-all',name=None)
+                assert found.returncode==0 and found.stdout==b'[Gmail]/AllMail\n',found.stderr
+                imap.list_response=response
+                print('PASS valid unquoted astring mailbox with closing bracket')
+                imap.required_folder=folder
+                imap.imap_commands.clear();before_auth=imap.authenticated
+                fetched=all_fetch('read','1','1')
+                assert fetched.returncode==0 and fetched.stdout.split(b'\n',1)[1]==MAIL and imap.authenticated==before_auth+1,(fetched.stderr,imap.imap_commands)
+                commands=[(a,b) for a,b in imap.imap_commands if a not in (b'CAPABILITY',b'LOGOUT')]
+                assert [a for a,_ in commands]==[b'LIST',b'SELECT',b'EXAMINE',b'UID',b'UID'],commands
+                assert all(not a.startswith((b'STORE',b'EXPUNGE',b'CLOSE',b'APPEND',b'COPY',b'MOVE',b'DELETE')) for a,_ in commands)
+                assert not imap.seen
+                found=all_fetch('search','24-Dec-2026')
+                assert found.returncode==0 and found.stdout==b'UIDVALIDITY 1\n1\n2\n3\n',found.stderr
+                print('PASS localized All Mail name pinned; same authenticated connection, exact EXAMINE before reads')
+                imap.required_folder=None
+                for invalid in (b'',response+response,b'* LIST (\\All \\Noselect) "/" "Hidden"\r\n',b'* LIST (\\All) "/" "INBOX"\r\n',b'* LIST (\\All) "/" "bad%2Fname"\r\n',b'* LIST (\\All) "/" {4}\r\nmail\r\n',b'* LIST (\\All) "/" Bad unquoted\r\n',b'* LIST (\\All) "/" "."\r\n',b'* LIST (\\All) "/" "New Folder"\r\n',response+b'broken\r\n',response*2048, response+b'* LIST (\\Noselect) "/" "'+folder+b'"\r\n', b'* LIST (\\Noselect) "/" "'+folder+b'"\r\n'+response):
+                    imap.list_response=invalid
+                    imap.imap_commands.clear()
+                    p=all_fetch('search','24-Dec-2026')
+                    assert p.returncode!=0 and not p.stdout and not any(a in (b'SELECT',b'EXAMINE',b'UID') for a,_ in imap.imap_commands),(invalid,p.stdout,imap.imap_commands)
+                imap.list_response=response
+                imap.list_ok=False
+                p=all_fetch('discover-all',name=None);assert p.returncode!=0 and not p.stdout
+                imap.list_ok=True;imap.disconnect_after_list=True
+                p=all_fetch('search','24-Dec-2026');assert p.returncode!=0 and not p.stdout
+                imap.disconnect_after_list=False
+                print('PASS tagged LIST failure and disconnect after LIST cannot authorize reads')
+                print('PASS absent, ambiguous, unsafe, malformed, nonselectable and renamed All Mail fail before selection')
                 import datetime,json
                 expected=int(datetime.datetime(2026,12,24,16,15,tzinfo=datetime.timezone.utc).timestamp())
                 p=run_fetch('metadata','1');assert p.returncode==0 and json.loads(p.stdout)=={"uidvalidity":1,"uid":1,"received_epoch":expected},(p.returncode,p.stdout,p.stderr)

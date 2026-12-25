@@ -17,6 +17,10 @@ static int starts(const char *s,const char *p) {
     for(;*p;s++,p++) if(!*s||tolower((unsigned char)*s)!=tolower((unsigned char)*p))return 0;
     return 1;
 }
+static int contains_ci(const char *s,const char *p){
+    for(;*s;s++)if(starts(s,p))return 1;
+    return 0;
+}
 static char *trim(char *s) {
     while(*s==' '||*s=='\t')s++;
     size_t n=strlen(s);while(n&&(s[n-1]==' '||s[n-1]=='\t'))s[--n]=0;return s;
@@ -89,7 +93,8 @@ int main(void){
         carrier="ups";
         const char *p[]={"Your UPS Package was delivered","UPS Update: Package Scheduled for Delivery Today","UPS Update: Package Scheduled for Delivery Tomorrow","UPS: Get Ready for Your Package!"};
         const char *v[]={"delivered","scheduled","scheduled","in_transit"};
-        status=matched_status(s,p,v,4);if(!status)return 1;
+        for(size_t i=0;i<4;i++)if(eq(s,p[i])){status=v[i];break;}
+        if(!status)return 1;
     }else if(eq(sender,"auto-reply@tracking.usps.com")){
         carrier="usps";
         if(!starts(s,"USPS\xC2\xAE Expected Delivery ")&&!starts(s,"USPS Expected Delivery "))return 1;
@@ -103,20 +108,34 @@ int main(void){
     while((n=line(buf,&left))>0){
         char *v=trim(buf);if(!*v)continue;
         if(eq(carrier,"amazon"))continue; /* no verified tracking ID in sample */
-        char *colon=strchr(v,':'), *value=NULL;
-        if(colon){*colon=0;value=trim(colon+1);}
-        int label=eq(v,"Tracking ID")||eq(v,"Tracking Number")?1:
-            (!eq(carrier,"usps")&&(eq(v,"From")||eq(v,"Shipper"))?2:0);
+        char *colon=NULL,*value=NULL;
+        int label=0;
+        const char *tracking_labels[]={"Tracking ID","Tracking Number"};
+        for(size_t i=0;i<sizeof tracking_labels/sizeof tracking_labels[0];i++){
+            size_t k=strlen(tracking_labels[i]);
+            if(starts(v,tracking_labels[i])&&(v[k]==0||v[k]==':'||v[k]==' '||v[k]==9)){
+                label=1;value=trim(v+k);
+                if(*value==':')value=trim(value+1);
+                break;
+            }
+        }
+        if(!label){
+            colon=strchr(v,':');
+            if(colon){*colon=0;value=trim(colon+1);}
+            label=!eq(carrier,"usps")&&(eq(v,"From")||eq(v,"Shipper"))?2:0;
+        }
         if(label){
             if(pending)return 2;
             pending=label;
             if(!value||!*value)continue;
             v=value;
         }else if(colon)*colon=':';
-        if(pending==1||(eq(carrier,"ups")&&ups(v))){
+        if(pending==2){
+            if(ups(v)||digits(v,12)||digits(v,22)||strstr(v,"://")||contains_ci(v,"www.")||contains_ci(v,"mailto:")||!same_or_set(shipper,sizeof shipper,v))return 2;
+        }else if(pending==1||(eq(carrier,"ups")&&ups(v))){
             int valid=eq(carrier,"fedex")?digits(v,12):eq(carrier,"usps")?digits(v,22):ups(v);
             if(!valid||!same_or_set(id,sizeof id,v))return 2;
-        }else if(pending==2){if(!same_or_set(shipper,sizeof shipper,v))return 2;}
+        }
         pending=0;
     }
     if(n<0||pending)return 2;

@@ -24,6 +24,7 @@ if (.from|test("^(FedEx Delivery Manager )?<?trackingupdates@fedex\\.com>?$";"i"
   elif ($s.status|ascii_downcase)=="your shipment is scheduled for delivery tomorrow" and ($message_local_date|dateok) and ($dates|length)==1 and $dates[0]!=($message_local_date+"T00:00:00Z"|fromdateiso8601|.+86400|todateiso8601|.[0:10]) then error("tomorrow contradicts explicit date") else . end
 | (if ($dates|length)==1 then $dates[0]
    elif $status=="out_for_delivery" and ($message_local_date|dateok) then $message_local_date
+   elif ($s.status|ascii_downcase)=="your shipment is scheduled for delivery tomorrow" and ($message_local_date|dateok) then ($message_local_date+"T00:00:00Z"|fromdateiso8601|.+86400|todateiso8601|.[0:10])
    else null end) as $date
 | if $date!=null and ($date|dateok|not) then error("invalid date") else . end
 | {carrier:"fedex",tracking:$s.tracking,partial:($s.partial!=null),status:$status,date:$date,window:null,delivered_local:null,photo_candidates:[.attachments[]?|select(.type=="image/jpeg" and .disposition=="attachment")|{type,size,proof_verified:false}],verification_required:true} as $result
