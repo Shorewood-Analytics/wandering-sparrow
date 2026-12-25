@@ -13,6 +13,49 @@ sys.path.insert(0,str(HERE.parent/"briefing"))
 import collect as transport
 parcel = transport.load_module("wsp_parcel", HERE/"parcel-candidate.py")
 
+def shipment_views(groups):
+    # These are observation indexes, not shipment identity or chronology.
+    # Reused tracking IDs and partial masters may require provider evidence.
+    tracked={}
+    untracked=[]
+    for i,group in enumerate(groups):
+        c=group["candidate"]
+        if c["tracking_candidate"] is None:
+            untracked.append(i)
+            continue
+        key=(c["carrier"],c["tracking_candidate"])
+        tracked.setdefault(key,[]).append(i)
+    views=[]
+    for (carrier,tracking),indices in sorted(tracked.items()):
+        whole=[i for i in indices if not groups[i]["candidate"]["partial"]]
+        partial=[i for i in indices if groups[i]["candidate"]["partial"]]
+        estimates=[]
+        absent=0
+        scans=[]
+        for i in whole:
+            c=groups[i]["candidate"]
+            if c["status_hint"]=="delivered":
+                if c["delivered_local"] is not None:
+                    scans.append(i)
+                continue
+            estimate={k:c[k] for k in ("date","window","by_local")}
+            if estimate["date"] is None:
+                absent+=1
+            elif estimate not in estimates:
+                estimates.append(estimate)
+        # Even consensus is merely one observed email estimate, never a
+        # current forecast; absence and conflicting values remain unresolved.
+        state=("conflicting" if len(estimates)>1 else "incomplete" if absent else
+               "unique_observed" if estimates else "unavailable")
+        views.append({"carrier":carrier,"tracking_candidate":tracking,
+                      "whole_notice_groups":whole,"partial_notice_groups":partial,
+                      "whole_scan_groups":scans,
+                      "observed_estimate_state":state,
+                      "unique_observed_estimate":estimates[0] if state=="unique_observed" else None,
+                      "current_forecast":None,"carrier_status":"not_checked",
+                      "revision_order":"not_established","verification_required":True})
+    return {"evidence":"email_observations_only","tracked":views,"untracked_notice_groups":untracked}
+
 def collect(rules, request, fetch, clock, all_mail=False):
     if not isinstance(request,dict) or set(request)!={"end"}:
         raise transport.Incomplete("request")
@@ -67,7 +110,8 @@ def collect(rules, request, fetch, clock, all_mail=False):
                           "mailboxes_rechecked":len(rows),"candidate_uids":count,
                           "outside_window":count-inspected,"inspected":inspected,
                           "matched":matched,"not_matched":ignored,"unclassified":len(rejected)},
-            "relative_date_basis":"not_available","groups":groups,"unclassified_sources":rejected}
+            "relative_date_basis":"not_available","groups":groups,"unclassified_sources":rejected,
+            "shipment_views":shipment_views(groups)}
 
 def main():
     try:
