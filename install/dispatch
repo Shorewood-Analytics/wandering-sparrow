@@ -8,6 +8,7 @@ case "${1:-}" in
   weather) shift; exec sh "$base/weather/weather.sh" "$@";;
   forecast) shift; exec sh "$base/weather/forecast-brief.sh" "$@";;
   normalize-mail) shift; [ "$#" -eq 0 ] || exit 2; exec python3 "$base/deliveries/normalize-mail.py";;
+  parcel-candidate) shift; [ "$#" -eq 1 ] || exit 2; exec python3 "$base/deliveries/parcel-candidate.py" "$@";;
   mail-intake) shift; exec python3 "$base/deliveries/intake.py" "$@";;
   fedex) shift; [ "$#" -eq 1 ] || exit 2; exec jq -ce --arg message_local_date "$1" -f "$base/deliveries/fedex-candidate.jq";;
   digest) shift; [ "$#" -eq 0 ] || exit 2; exec python3 "$base/briefing/run-rules.py" digest "${XDG_CONFIG_HOME:-$HOME/.config}/wandering-sparrow/rules.json";;
@@ -22,5 +23,5 @@ case "${1:-}" in
   heartbeat-monitor) shift; exec python3 "$base/heartbeat/monitor.py" "$@";;
   pdf-preview) shift; exec sh "$base/pdf/preview.sh" "$@";;
   pi-audit) shift; exec sh "$base/pi-audit.sh" "$@";;
-  *) echo "usage: wsp {github-branch|heartbeat-check|heartbeat-summary|mail-filter|mail-fetch|mail-send|weather|forecast|normalize-mail|mail-intake|fedex|digest|classify|brief-scope|brief-preview|brief-ledger|brief-collect|brief|frame-diff|heartbeat-publish|heartbeat-monitor|pdf-preview|pi-audit}" >&2; exit 2;;
+  *) echo "usage: wsp {github-branch|heartbeat-check|heartbeat-summary|mail-filter|mail-fetch|mail-send|weather|forecast|normalize-mail|mail-intake|parcel-candidate|fedex|digest|classify|brief-scope|brief-preview|brief-ledger|brief-collect|brief|frame-diff|heartbeat-publish|heartbeat-monitor|pdf-preview|pi-audit}" >&2; exit 2;;
 esac
