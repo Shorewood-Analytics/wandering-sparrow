@@ -16,6 +16,7 @@ case "${1:-}" in
   brief-scope) shift; [ "$#" -eq 0 ] || exit 2; exec python3 "$base/briefing/run-rules.py" scope "${XDG_CONFIG_HOME:-$HOME/.config}/wandering-sparrow/scope.json";;
   brief-ledger) shift; [ "$#" -eq 0 ] || exit 2; exec python3 "$base/briefing/run-rules.py" ledger "${XDG_CONFIG_HOME:-$HOME/.config}/wandering-sparrow/ledger.json";;
   brief-collect) shift; [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = "--all-mail" ]; } || exit 2; exec python3 "$base/briefing/collect.py" "${XDG_CONFIG_HOME:-$HOME/.config}/wandering-sparrow/ledger.json" "${XDG_CONFIG_HOME:-$HOME/.config}/wandering-sparrow/accounts.json" "$@";;
+  parcel-collect) shift; [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = "--all-mail" ]; } || exit 2; exec python3 "$base/deliveries/parcel-collect.py" "${XDG_CONFIG_HOME:-$HOME/.config}/wandering-sparrow/ledger.json" "${XDG_CONFIG_HOME:-$HOME/.config}/wandering-sparrow/accounts.json" "$@";;
   brief-preview) shift; [ "$#" -eq 0 ] || exit 2; exec python3 "$base/briefing/run-rules.py" preview "${XDG_CONFIG_HOME:-$HOME/.config}/wandering-sparrow/scope.json";;
   frame-diff) shift; exec "$base/vision/frame-diff" "$@";;
   brief) shift; [ "$#" -eq 0 ] || exit 2; exec jq -sce -f "$base/briefing/compose.jq";;
@@ -23,5 +24,5 @@ case "${1:-}" in
   heartbeat-monitor) shift; exec python3 "$base/heartbeat/monitor.py" "$@";;
   pdf-preview) shift; exec sh "$base/pdf/preview.sh" "$@";;
   pi-audit) shift; exec sh "$base/pi-audit.sh" "$@";;
-  *) echo "usage: wsp {github-branch|heartbeat-check|heartbeat-summary|mail-filter|mail-fetch|mail-send|weather|forecast|normalize-mail|mail-intake|parcel-candidate|fedex|digest|classify|brief-scope|brief-preview|brief-ledger|brief-collect|brief|frame-diff|heartbeat-publish|heartbeat-monitor|pdf-preview|pi-audit}" >&2; exit 2;;
+  *) echo "usage: wsp {github-branch|heartbeat-check|heartbeat-summary|mail-filter|mail-fetch|mail-send|weather|forecast|normalize-mail|mail-intake|parcel-candidate|parcel-collect|fedex|digest|classify|brief-scope|brief-preview|brief-ledger|brief-collect|brief|frame-diff|heartbeat-publish|heartbeat-monitor|pdf-preview|pi-audit}" >&2; exit 2;;
 esac
