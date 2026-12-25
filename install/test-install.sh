@@ -94,6 +94,7 @@ fp=$(readlink "$first/libexec/wandering-sparrow/current")
 rc=0; sh install/install.sh --rollback "$first" releases/release.AAAAAA >/dev/null 2>&1 || rc=$?
 { [ "$rc" -ne 0 ] && [ "$(readlink "$first/libexec/wandering-sparrow/current")" = "$fp" ]; } || exit 1
 echo 'PASS first install rollback refuses without prior release'
+sh install/test-launcher-recovery.sh
 
 q="$tmp/other"; mkdir -p "$q/bin"; printf '%s\n' 'unrelated' > "$q/bin/wsp"
 rc=0; sh install/install.sh "$q" "$c" >/dev/null 2>&1 || rc=$?
